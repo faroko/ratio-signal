@@ -145,12 +145,21 @@ function holdings() {
     if (t.type === 'au_buy') { h.oz += q; h.cash -= s; }
     if (t.type === 'au_sell') { h.oz -= q; h.cash += s; }
     if (t.sw) h.lastSwitch = { tag: t.sw, date: t.date };
+    if (h.cash < -0.005) { h.invested -= h.cash; h.cash = 0; } // nákup bez zapísaného vkladu = vlastné peniaze
   }
   return h;
 }
 
+// Fáza cyklu: podľa posledného zapísaného presunu; bez presunu podľa toho, čo držíš.
+function effTag(h) {
+  if (h.lastSwitch) return h.lastSwitch.tag;
+  if (h.oz > 0 && h.etf <= 0) return 'H2';
+  if (h.oz > 0 && h.etf > 0) return 'MIX';
+  return '';
+}
+
 function advice(k, r, h) {
-  const L = S.cfg.indices[k].levels, tag = h.lastSwitch?.tag || '';
+  const L = S.cfg.indices[k].levels, tag = effTag(h);
   const hasGold = h.oz > 0 || S.store.trades.length === 0;
   const hasStock = h.etf > 0 || S.store.trades.length === 0;
   if (r > L.H2 && tag !== 'H2' && hasStock) return { alert: true, lvl: 'H2', what: 'Predaj zvyšok akcií a kúp zlato', why: `Ratio ${nf(r)} je nad H2 (${nf(L.H2)}).` };
@@ -163,6 +172,7 @@ function advice(k, r, h) {
   if (tag === 'H1') watch.push(['H2', L.H2], ['L1', L.L1]);
   if (tag === 'H2') watch.push(['L1', L.L1]);
   if (tag === 'L1') watch.push(['L2', L.L2], ['H1', L.H1]);
+  if (tag === 'MIX') watch.push(['L1', L.L1], ['H1', L.H1]);
   const txt = watch.map(([n, v]) => `${n} ${nf(v)} (${v > r ? '+' : ''}${nf((v / r - 1) * 100, 1)} %)`).join(' · ');
   const d = n => `${n} ${nf(L[n])} (${L[n] > r ? '+' : ''}${nf((L[n] / r - 1) * 100, 1)}\u00a0%)`.replace(' ', '\u00a0');
   const why = (tag === '' || tag === 'L2')
@@ -176,7 +186,8 @@ function advice(k, r, h) {
 function phaseText(h, k) {
   const L = S.cfg.indices[k].levels, s = h.lastSwitch;
   const since = s ? ` (od ${new Date(s.date).toLocaleDateString('sk-SK')})` : '';
-  switch (s?.tag) {
+  switch (effTag(h)) {
+    case 'MIX': return { cls: 'p-gold', name: 'Zlato aj akcie', next: `Bez zapísaného presunu. Ďalej L1 ${nf(L.L1)}: polovica zlata do akcií, alebo H1 ${nf(L.H1)}: polovica akcií do zlata.` };
     case 'H1': return { cls: 'p-gold', name: 'Polovica v zlate' + since, next: `Ďalej H2 ${nf(L.H2)}: zvyšok akcií do zlata, alebo L1 ${nf(L.L1)}: polovica zlata späť do akcií.` };
     case 'H2': return { cls: 'p-gold', name: 'Všetko v zlate' + since, next: `Čaká sa na pokles ratio na L1 ${nf(L.L1)}.` };
     case 'L1': return { cls: 'p-stock', name: 'Polovica späť v akciách' + since, next: `Ďalej L2 ${nf(L.L2)}: zvyšok zlata do akcií, alebo H1 ${nf(L.H1)}.` };
