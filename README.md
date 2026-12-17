@@ -2,8 +2,9 @@
 
 Mobilná aplikácia (PWA) na sledovanie pomeru akcie/zlato (S&P 500 ÷ zlato a Dow Jones ÷ zlato) a signálov investičnej stratégie s hladinami.
 
-- **Aplikácia:** https://faroko.github.io/ratio-signal/ – aktuálne ratio, odporúčanie, fáza cyklu, mesačný vklad, graf od roku 1975, portfólio (ETF, zlato, hotovosť, hodnota).
+- **Aplikácia:** https://faroko.github.io/ratio-signal/ – aktuálne ratio, odporúčanie, fáza cyklu, mesačný vklad, graf od roku 1975 aj denný za 6 mesiacov a 2 roky, portfólio (ETF, zlato, hotovosť, nákupné ceny) s grafom vývoja hodnoty a vložených peňazí, voliteľný 4-miestny PIN.
 - **Kontrola každých 30 minút:** GitHub Actions (`.github/workflows/update.yml`) stiahne ceny, uloží ich do vetvy `data` a pri prekročení hladiny pošle notifikáciu cez [ntfy](https://ntfy.sh).
+- Denná história (`daily.json` vo vetve `data`) sa pri prvom behu doplní 2 roky spätne z Yahoo a potom pribúda každý pracovný deň.
 - Obchody a portfólio sa ukladajú **len v telefóne** (localStorage). V repozitári sú iba trhové dáta.
 
 ## Hladiny (config.json)

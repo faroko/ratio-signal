@@ -54,9 +54,28 @@ nav.tabs button.on{color:var(--accent);box-shadow:inset 0 3px 0 var(--accent)}
 .seg{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 8px}
 .seg button{border:1px solid var(--line);background:#fff;border-radius:8px;padding:6px 10px;font-size:13px}
 .seg button.on{background:var(--accent);color:#fff;border-color:var(--accent)}
-#chart{position:relative}
-#chart svg{width:100%;height:auto;display:block;touch-action:pan-y}
-#tip{position:absolute;pointer-events:none;background:#1c1f1d;color:#fff;font-size:12px;border-radius:6px;padding:4px 7px;white-space:nowrap;display:none}
+.chartbox{position:relative}
+.chartbox svg{width:100%;height:auto;display:block;touch-action:pan-y}
+.tip{position:absolute;z-index:2;pointer-events:none;background:#1c1f1d;color:#fff;font-size:12px;line-height:1.4;border-radius:6px;padding:5px 8px;max-width:92%;width:max-content;display:none}
+.legend i{border-top-color:inherit}
+.kv{display:grid;grid-template-columns:1fr auto;gap:2px 10px;font-size:14px}
+.kv span:nth-child(even){text-align:right;font-variant-numeric:tabular-nums}
+.pos{color:#15803d}.neg{color:var(--warn)}
+#lock{position:fixed;inset:0;z-index:50;background:var(--accent);color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:24px;user-select:none}
+#lock.hidden{display:none}
+#lock h3{margin:0;font-size:18px;font-weight:600}
+#lock .msg{min-height:20px;font-size:14px;opacity:.9;text-align:center}
+#lock .dots{display:flex;gap:16px}
+#lock .dots i{width:16px;height:16px;border-radius:50%;border:2px solid #fff}
+#lock .dots i.f{background:#fff}
+#lock .dots.shake{animation:sh .35s}
+@keyframes sh{20%,60%{transform:translateX(-8px)}40%,80%{transform:translateX(8px)}}
+#lock .pad{display:grid;grid-template-columns:repeat(3,72px);gap:14px}
+#lock .pad button{height:72px;border-radius:50%;border:0;background:rgba(255,255,255,.14);color:#fff;font-size:26px;font-weight:500}
+#lock .pad button:active{background:rgba(255,255,255,.3)}
+#lock .pad button.t{background:none;font-size:14px}
+#lock .forgot{background:none;border:0;color:#fff;opacity:.7;font-size:13px;text-decoration:underline}
+body.locked main,body.locked nav.tabs,body.locked header{visibility:hidden}
 form.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 form.grid label{display:flex;flex-direction:column;font-size:12px;color:var(--muted);gap:3px}
 form.grid input,form.grid select{font:inherit;padding:8px;border:1px solid var(--line);border-radius:8px;background:#fff;color:var(--ink)}
@@ -72,6 +91,16 @@ form.grid input,form.grid select{width:100%}
 </style>
 </head>
 <body>
+<div id="lock" class="hidden">
+  <h3 id="lockT">Zadaj PIN</h3>
+  <div class="dots" id="lockD"><i></i><i></i><i></i><i></i></div>
+  <div class="msg" id="lockM"></div>
+  <div class="pad" id="lockP">
+    <button>1</button><button>2</button><button>3</button><button>4</button><button>5</button><button>6</button><button>7</button><button>8</button><button>9</button>
+    <button class="t" data-k="x">Zrušiť</button><button>0</button><button class="t" data-k="b">⌫</button>
+  </div>
+  <button class="forgot" id="lockF">Zabudnutý PIN</button>
+</div>
 <header>
   <h1>Ratio signál</h1>
   <small id="upd">načítavam…</small>
@@ -83,7 +112,7 @@ form.grid input,form.grid select{width:100%}
     <div class="card">
       <div class="seg" id="segIdx"></div>
       <div class="seg" id="segRange"></div>
-      <div id="chart"><div id="tip"></div></div>
+      <div id="chart" class="chartbox"><div class="tip"></div></div>
       <div class="legend" id="legend"></div>
     </div>
   </section>
@@ -118,12 +147,13 @@ async function load() {
   try { S.cfg = await getJson('config.json'); } catch (e) { $('#upd').textContent = 'chyba konfigurácie'; return; }
   S.idx = S.idx || S.store.primary || S.cfg.primary;
   const base = S.cfg.dataUrl, t = '?t=' + Date.now();
-  const [latest, history, recent] = await Promise.all([
+  const [latest, history, recent, daily] = await Promise.all([
     getJson(base + 'latest.json' + t).catch(() => null),
     getJson(base + 'history.json' + t).catch(() => getJson('seed/history.json').catch(() => null)),
     getJson(base + 'recent.json' + t).catch(() => []),
+    getJson(base + 'daily.json' + t).catch(() => null),
   ]);
-  S.latest = latest; S.history = history; S.recent = recent || [];
+  S.latest = latest; S.history = history; S.recent = recent || []; S.daily = daily;
   if (!S.latest && S.history) { // záložne posledný mesiac z histórie
     const r = S.history.rows[S.history.rows.length - 1];
     S.latest = { updated: null, fromHistory: r[0], quotes: { dow: { price: r[1] }, spx: { price: r[2] }, gold: { price: r[3] }, eurusd: { price: r[4] }, etf: {} }, ratios: { dow: r[1] / r[3], spx: r[2] / r[3] } };
@@ -134,16 +164,18 @@ async function load() {
 }
 
 // ---------- logika stratégie ----------
-function holdings() {
-  const h = { invested: 0, cash: 0, etf: 0, oz: 0, lastSwitch: null };
+// Držba k dátumu (until = čas v ms, bez neho všetky obchody). etfCost/auCost = nákupná cena držaných kusov (priemerná cena).
+function holdings(until) {
+  const h = { invested: 0, cash: 0, etf: 0, oz: 0, etfCost: 0, auCost: 0, lastSwitch: null };
   const tr = [...S.store.trades].sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id);
   for (const t of tr) {
+    if (until != null && dayT(t.date) > until) break;
     const q = +t.qty || 0, s = +t.sum || 0;
     if (t.type === 'dep') { h.invested += s; h.cash += s; }
-    if (t.type === 'etf_buy') { h.etf += q; h.cash -= s; }
-    if (t.type === 'etf_sell') { h.etf -= q; h.cash += s; }
-    if (t.type === 'au_buy') { h.oz += q; h.cash -= s; }
-    if (t.type === 'au_sell') { h.oz -= q; h.cash += s; }
+    if (t.type === 'etf_buy') { h.etf += q; h.etfCost += s; h.cash -= s; }
+    if (t.type === 'etf_sell') { if (h.etf > 0) h.etfCost *= Math.max(0, 1 - q / h.etf); h.etf -= q; h.cash += s; }
+    if (t.type === 'au_buy') { h.oz += q; h.auCost += s; h.cash -= s; }
+    if (t.type === 'au_sell') { if (h.oz > 0) h.auCost *= Math.max(0, 1 - q / h.oz); h.oz -= q; h.cash += s; }
     if (t.sw) h.lastSwitch = { tag: t.sw, date: t.date };
     if (h.cash < -0.005) { h.invested -= h.cash; h.cash = 0; } // nákup bez zapísaného vkladu = vlastné peniaze
   }
@@ -268,14 +300,28 @@ function renderHome() {
 }
 
 // ---------- graf ----------
+const DAY = 86400e3;
+const RANGES = [['all', 'Od 1975'], ['y10', '10 rokov'], ['y2', '2 roky'], ['m6', '6 mesiacov']];
+const CUT = { all: 0, y10: 10 * 365.25, y2: 2 * 365.25, m6: 182 };
+const dayT = d => Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10));
+
 function series(k, range) {
-  if (range === 'recent') return (S.recent || []).map(([t, spx, dow, g]) => [t, (k === 'spx' ? spx : dow) / g]);
-  const rows = S.history?.rows || [];
-  const ci = k === 'spx' ? 2 : 1;
-  let pts = rows.map(r => [Date.UTC(+r[0].slice(0, 4), +r[0].slice(5, 7) - 1, 15), r[ci] / r[3]]);
-  const cut = { all: 0, y10: 10, y2: 2 }[range];
-  if (cut) { const from = Date.now() - cut * 365.25 * 86400e3; pts = pts.filter(p => p[0] >= from); }
-  if (S.latest?.updated && range !== 'all') pts.push([Date.parse(S.latest.updated), S.latest.ratios[k]]);
+  const from = CUT[range] ? Date.now() - CUT[range] * DAY : -Infinity;
+  const D = S.daily?.rows || [];
+  const ci = k === 'spx' ? 1 : 2; // daily: date, spx, dow, gold
+  let pts;
+  // Denné dáta pre krátke obdobia, ak pokrývajú začiatok obdobia (rezerva 20 dní).
+  if (range !== 'all' && range !== 'y10' && D.length > 20 && dayT(D[0][0]) <= from + 20 * DAY) {
+    pts = D.map(r => [dayT(r[0]), r[ci] / r[3]]).filter(p => p[0] >= from);
+  } else {
+    const hc = k === 'spx' ? 2 : 1; // history: month, dow, spx, gold
+    pts = (S.history?.rows || []).map(r => [Date.UTC(+r[0].slice(0, 4), +r[0].slice(5, 7) - 1, 15), r[hc] / r[3]]).filter(p => p[0] >= from);
+  }
+  if (S.latest?.updated && range !== 'all') {
+    const t = Date.parse(S.latest.updated);
+    while (pts.length && pts[pts.length - 1][0] >= t - DAY / 2) pts.pop(); // dnešný denný bod nahradí aktuálny
+    pts.push([t, S.latest.ratios[k]]);
+  }
   return pts;
 }
 
@@ -288,55 +334,146 @@ function niceTicks(lo, hi) {
   return out;
 }
 
-function renderChart() {
-  const segI = $('#segIdx'), segR = $('#segRange');
-  segI.innerHTML = Object.entries(S.cfg.indices).map(([k, v]) => `<button data-i="${k}" class="${k === (S.cidx || S.idx) ? 'on' : ''}">${esc(v.name)}</button>`).join('');
-  segR.innerHTML = [['all', 'Od 1975'], ['y10', '10 rokov'], ['y2', '2 roky'], ['recent', '45 dní']].map(([k, n]) => `<button data-r="${k}" class="${k === S.range ? 'on' : ''}">${n}</button>`).join('');
-  const k = S.cidx || S.idx, L = S.cfg.indices[k].levels, pts = series(k, S.range).filter(p => p[1] > 0);
-  const box = $('#chart');
+function linTicks(lo, hi) {
+  const raw = (hi - lo) / 5, e = 10 ** Math.floor(Math.log10(raw || 1));
+  const st = [1, 2, 2.5, 5, 10].map(s => s * e).find(s => raw <= s) || e * 10;
+  const out = []; for (let v = Math.ceil(lo / st) * st; v <= hi + 1e-9; v += st) out.push(+v.toPrecision(10));
+  return out;
+}
+
+// Všeobecný čiarový graf. o = { lines:[{pts,color,width,dash,step}], log, hlines:[{v,color,label}], markers:[{t,v,color}], yFmt, tip(i), include:[] }
+function drawChart(box, o) {
   [...box.querySelectorAll('svg,p')].forEach(n => n.remove());
-  if (pts.length < 2) { box.insertAdjacentHTML('beforeend', '<p class="muted small">Pre toto obdobie zatiaľ nie je dosť bodov. Krátkodobé dáta pribúdajú každých 30 minút.</p>'); return; }
-  const W = Math.max(320, Math.round(box.clientWidth || 360)), H = Math.round(W * 0.78), ml = 40, mr = 8, mt = 12, mb = 26;
-  const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+  const main = o.lines[0].pts;
+  if (main.length < 2) { box.insertAdjacentHTML('beforeend', `<p class="muted small">${o.empty || 'Pre toto obdobie zatiaľ nie je dosť bodov.'}</p>`); return null; }
+  const W = Math.max(320, Math.round(box.clientWidth || 360)), H = Math.round(W * 0.78), ml = o.ml || 40, mr = 8, mt = 12, mb = 26;
+  const all = o.lines.flatMap(l => l.pts);
+  const xs = all.map(p => p[0]), ys = all.map(p => p[1]).concat(o.include || []);
   const x0 = Math.min(...xs), x1 = Math.max(...xs);
-  const lv = Object.values(L);
-  const yLo = Math.min(...ys, ...(S.range === 'all' ? [] : [L.L1])) * 0.93, yHi = Math.max(...ys, ...(S.range === 'all' ? [] : [L.H1])) * 1.07;
+  let yLo, yHi;
+  if (o.log) { yLo = Math.min(...ys) * 0.93; yHi = Math.max(...ys) * 1.07; }
+  else { const a = Math.min(0, ...ys), b = Math.max(...ys); yLo = a; yHi = b + (b - a) * 0.08 || 1; }
   const X = t => ml + (t - x0) / ((x1 - x0) || 1) * (W - ml - mr);
-  const Y = v => mt + (Math.log(yHi) - Math.log(v)) / (Math.log(yHi) - Math.log(yLo)) * (H - mt - mb);
+  const Y = o.log ? v => mt + (Math.log(yHi) - Math.log(v)) / (Math.log(yHi) - Math.log(yLo)) * (H - mt - mb)
+    : v => mt + (yHi - v) / (yHi - yLo) * (H - mt - mb);
+  const yF = o.yFmt || (v => nf(v, v < 10 ? (v < 1 ? 2 : 1) : 0));
   let g = '';
-  for (const v of niceTicks(yLo, yHi)) g += `<line x1="${ml}" x2="${W - mr}" y1="${Y(v)}" y2="${Y(v)}" stroke="#eceee9"/><text x="${ml - 6}" y="${Y(v) + 4}" font-size="12" text-anchor="end" fill="#66706a">${nf(v, v < 10 ? (v < 1 ? 2 : 1) : 0)}</text>`;
-  const span = (x1 - x0) / 86400e3;
-  if (span > 60) {
+  for (const v of (o.log ? niceTicks(yLo, yHi) : linTicks(yLo, yHi))) g += `<line x1="${ml}" x2="${W - mr}" y1="${Y(v)}" y2="${Y(v)}" stroke="#eceee9"/><text x="${ml - 6}" y="${Y(v) + 4}" font-size="12" text-anchor="end" fill="#66706a">${yF(v)}</text>`;
+  const span = (x1 - x0) / DAY;
+  if (span > 400) {
     const y0 = new Date(x0).getUTCFullYear(), y1 = new Date(x1).getUTCFullYear(), step = [1, 2, 5, 10].find(s => (y1 - y0) / s <= 7) || 10;
     for (let y = Math.ceil(y0 / step) * step; y <= y1; y += step) { const t = Date.UTC(y, 0, 1); if (t >= x0) g += `<text x="${X(t)}" y="${H - 8}" font-size="12" text-anchor="middle" fill="#66706a">${y}</text><line x1="${X(t)}" x2="${X(t)}" y1="${H - mb}" y2="${H - mb + 4}" stroke="#9aa39d"/>`; }
+  } else if (span > 45) {
+    const d0 = new Date(x0), mStep = Math.max(1, Math.ceil(span / 30 / 6));
+    for (let m = d0.getUTCMonth() + 1, y = d0.getUTCFullYear(); ; m += mStep) { const t = Date.UTC(y, m, 1); if (t > x1) break; const dt = new Date(t);
+      g += `<text x="${X(t)}" y="${H - 8}" font-size="12" text-anchor="middle" fill="#66706a">${dt.getUTCMonth() === 0 ? dt.getUTCFullYear() : (dt.getUTCMonth() + 1) + '/' + String(dt.getUTCFullYear()).slice(2)}</text><line x1="${X(t)}" x2="${X(t)}" y1="${H - mb}" y2="${H - mb + 4}" stroke="#9aa39d"/>`; }
   } else {
-    const d = 86400e3, step = Math.max(1, Math.ceil(span / 5));
-    for (let t = Math.ceil(x0 / d) * d; t <= x1; t += step * d) g += `<text x="${X(t)}" y="${H - 8}" font-size="12" text-anchor="middle" fill="#66706a">${new Date(t).toLocaleDateString('sk-SK', { day: 'numeric', month: 'numeric' })}</text>`;
+    const step = Math.max(1, Math.ceil(span / 5));
+    for (let t = Math.ceil(x0 / DAY) * DAY; t <= x1; t += step * DAY) g += `<text x="${X(t)}" y="${H - 8}" font-size="12" text-anchor="middle" fill="#66706a">${new Date(t).toLocaleDateString('sk-SK', { day: 'numeric', month: 'numeric' })}</text>`;
   }
-  const colors = { H2: '#b42318', H1: '#b7791f', M: '#66706a', L1: '#0f766e', L2: '#14532d' };
   let lastLab = -99;
-  for (const n of ['H2', 'H1', 'M', 'L1', 'L2']) { const v = L[n]; if (!(v > yLo && v < yHi)) continue;
-    g += `<line x1="${ml}" x2="${W - mr}" y1="${Y(v)}" y2="${Y(v)}" stroke="${colors[n]}" stroke-dasharray="5 4" stroke-width="1.3"/>`;
-    if (Y(v) - lastLab >= 14) { g += `<text x="${ml + 4}" y="${Y(v) - 3}" font-size="11" fill="${colors[n]}" stroke="#fff" stroke-width="3" paint-order="stroke">${n} ${nf(v, v < 10 ? 2 : 0)}</text>`; lastLab = Y(v); } }
-  const d = pts.map((p, i) => (i ? 'L' : 'M') + X(p[0]).toFixed(1) + ' ' + Y(p[1]).toFixed(1)).join('');
-  const last = pts[pts.length - 1];
-  g += `<path d="${d}" fill="none" stroke="#1c1f1d" stroke-width="1.6"/><circle cx="${X(last[0])}" cy="${Y(last[1])}" r="4.5" fill="#14532d"/><circle id="hov" r="4" fill="#fff" stroke="#1c1f1d" stroke-width="1.5" cx="-10" cy="-10"/>`;
-  box.insertAdjacentHTML('beforeend', `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Graf ratio">${g}</svg>`);
-  $('#legend').innerHTML = ['H2', 'H1', 'M', 'L1', 'L2'].map(n => `<span><i style="border-color:${colors[n]}"></i>${n} ${nf(L[n], L[n] < 10 ? 2 : 0)}</span>`).join('') + `<span>log. os · teraz ${nf(last[1])}</span>`;
-  const svg = box.querySelector('svg'), tip = $('#tip'), hov = svg.querySelector('#hov');
+  for (const h of o.hlines || []) { if (!(h.v > yLo && h.v < yHi)) continue;
+    g += `<line x1="${ml}" x2="${W - mr}" y1="${Y(h.v)}" y2="${Y(h.v)}" stroke="${h.color}" stroke-dasharray="5 4" stroke-width="1.3"/>`;
+    if (Y(h.v) - lastLab >= 14) { g += `<text x="${ml + 4}" y="${Y(h.v) - 3}" font-size="11" fill="${h.color}" stroke="#fff" stroke-width="3" paint-order="stroke">${h.label}</text>`; lastLab = Y(h.v); } }
+  for (const l of o.lines.slice().reverse()) {
+    const d = l.pts.map((p, i) => (i ? (l.step ? `H${X(p[0]).toFixed(1)}V` : `L${X(p[0]).toFixed(1)} `) : `M${X(p[0]).toFixed(1)} `) + Y(p[1]).toFixed(1)).join('');
+    g += `<path d="${d}" fill="none" stroke="${l.color}" stroke-width="${l.width || 1.6}" ${l.dash ? `stroke-dasharray="${l.dash}"` : ''} stroke-linejoin="round"/>`;
+  }
+  for (const m of o.markers || []) g += `<circle cx="${X(m.t)}" cy="${Y(m.v)}" r="3.5" fill="${m.color}" stroke="#fff" stroke-width="1.2"/>`;
+  const last = main[main.length - 1];
+  g += `<circle cx="${X(last[0])}" cy="${Y(last[1])}" r="4.5" fill="${o.lines[0].color === '#1c1f1d' ? '#14532d' : o.lines[0].color}"/><line id="vl" x1="-10" x2="-10" y1="${mt}" y2="${H - mb}" stroke="#c9cec7"/><circle id="hov" r="4" fill="#fff" stroke="#1c1f1d" stroke-width="1.5" cx="-10" cy="-10"/>`;
+  box.insertAdjacentHTML('beforeend', `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${o.label || 'Graf'}">${g}</svg>`);
+  const svg = box.querySelector('svg'), tip = box.querySelector('.tip'), hov = svg.querySelector('#hov'), vl = svg.querySelector('#vl');
   const move = e => {
     const rc = svg.getBoundingClientRect(), sx = (e.clientX - rc.left) / rc.width * W;
-    let best = 0; for (let i = 1; i < pts.length; i++) if (Math.abs(X(pts[i][0]) - sx) < Math.abs(X(pts[best][0]) - sx)) best = i;
-    const p = pts[best]; hov.setAttribute('cx', X(p[0])); hov.setAttribute('cy', Y(p[1]));
-    const dt = new Date(p[0]);
-    tip.textContent = (S.range === 'recent' ? dt.toLocaleString('sk-SK', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) : dt.toLocaleDateString('sk-SK', { month: 'numeric', year: 'numeric' })) + ': ' + nf(p[1]);
-    tip.style.display = 'block';
+    let best = 0; for (let i = 1; i < main.length; i++) if (Math.abs(X(main[i][0]) - sx) < Math.abs(X(main[best][0]) - sx)) best = i;
+    const p = main[best]; hov.setAttribute('cx', X(p[0])); hov.setAttribute('cy', Y(p[1]));
+    vl.setAttribute('x1', X(p[0])); vl.setAttribute('x2', X(p[0]));
+    tip.innerHTML = o.tip(best); tip.style.display = 'block';
     const px = X(p[0]) / W * rc.width, py = Y(p[1]) / H * rc.height;
     tip.style.left = Math.min(Math.max(px - tip.offsetWidth / 2, 0), rc.width - tip.offsetWidth) + 'px';
-    tip.style.top = Math.max(py - 34, 0) + 'px';
+    tip.style.top = (py - tip.offsetHeight - 10 < 0 ? py + 14 : py - tip.offsetHeight - 10) + 'px';
   };
   svg.addEventListener('pointermove', move); svg.addEventListener('pointerdown', move);
-  svg.addEventListener('pointerleave', () => { tip.style.display = 'none'; hov.setAttribute('cx', -10); });
+  svg.addEventListener('pointerleave', () => { tip.style.display = 'none'; hov.setAttribute('cx', -10); vl.setAttribute('x1', -10); vl.setAttribute('x2', -10); });
+  return last;
+}
+
+const LCOL = { H2: '#b42318', H1: '#b7791f', M: '#66706a', L1: '#0f766e', L2: '#14532d' };
+
+function renderChart() {
+  const segI = $('#segIdx'), segR = $('#segRange'), cur = S.cidx || S.idx;
+  segI.innerHTML = Object.entries(S.cfg.indices).map(([k, v]) => `<button data-i="${k}" class="${k === cur ? 'on' : ''}">${esc(v.name)}</button>`).join('')
+    + `<button data-i="port" class="${cur === 'port' ? 'on' : ''}">Portfólio</button>`;
+  const box = $('#chart');
+  if (cur === 'port') { segR.innerHTML = ''; portChart(box, $('#legend')); return; }
+  segR.innerHTML = RANGES.map(([k, n]) => `<button data-r="${k}" class="${k === S.range ? 'on' : ''}">${n}</button>`).join('');
+  const k = cur, L = S.cfg.indices[k].levels, pts = series(k, S.range).filter(p => p[1] > 0);
+  const daily = S.range === 'm6' || (S.range === 'y2' && pts.length > 60);
+  const last = drawChart(box, {
+    label: 'Graf ratio', log: true, lines: [{ pts, color: '#1c1f1d' }],
+    include: S.range === 'all' ? [] : [L.L1, L.H1],
+    hlines: ['H2', 'H1', 'M', 'L1', 'L2'].map(n => ({ v: L[n], color: LCOL[n], label: `${n} ${nf(L[n], L[n] < 10 ? 2 : 0)}` })),
+    tip: i => { const dt = new Date(pts[i][0]); return (i === pts.length - 1 && S.range !== 'all' ? 'teraz' : daily ? dt.toLocaleDateString('sk-SK') : dt.toLocaleDateString('sk-SK', { month: 'numeric', year: 'numeric' })) + ': ' + nf(pts[i][1]); },
+    empty: 'Pre toto obdobie zatiaľ nie je dosť bodov. Denná história sa doplní pri ďalšej kontrole na GitHube.'
+  });
+  $('#legend').innerHTML = ['H2', 'H1', 'M', 'L1', 'L2'].map(n => `<span><i style="border-color:${LCOL[n]}"></i>${n} ${nf(L[n], L[n] < 10 ? 2 : 0)}</span>`).join('') + (last ? `<span>log. os · teraz ${nf(last[1])}</span>` : '');
+}
+
+// ---------- vývoj portfólia ----------
+// Cena k dátumu: denné dáta → mesačná história → posledná cena z obchodu.
+function pricesAt(t) {
+  const D = S.daily?.rows || [], key = S.idx === 'spx' ? 5 : 6;
+  let r = null;
+  for (let i = D.length - 1; i >= 0; i--) if (dayT(D[i][0]) <= t) { r = D[i]; break; }
+  let gold = r?.[3], fx = r?.[4], etf = r?.[key];
+  if (!gold || !fx) {
+    const m = new Date(t).toISOString().slice(0, 7), H = S.history?.rows || [];
+    for (let i = H.length - 1; i >= 0; i--) if (H[i][0] <= m) { gold = gold || H[i][3]; fx = fx || H[i][4]; break; }
+  }
+  return { gold, fx, etf };
+}
+
+function portSeries() {
+  const tr = [...S.store.trades].sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id);
+  if (!tr.length) return null;
+  const t0 = dayT(tr[0].date), now = Date.now();
+  const ts = new Set(tr.map(t => dayT(t.date)));
+  for (const r of S.daily?.rows || []) { const t = dayT(r[0]); if (t > t0 && t < now - DAY / 2) ts.add(t); }
+  if (!(S.daily?.rows?.length)) for (const r of S.history?.rows || []) { const t = Date.UTC(+r[0].slice(0, 4), +r[0].slice(5, 7), 0); if (t > t0 && t < now) ts.add(t); }
+  const times = [...ts].sort((a, b) => a - b);
+  const f = S.cfg.goldSellFactor || 0.984, out = [];
+  let lastEtf = null, lastAu = null;
+  for (const t of times) {
+    const h = holdings(t), p = pricesAt(t);
+    const day = tr.filter(x => dayT(x.date) === t);
+    for (const x of tr) if (dayT(x.date) <= t && x.qty > 0) { if (x.type.startsWith('etf')) lastEtf = x.sum / x.qty; if (x.type.startsWith('au')) lastAu = x.sum / x.qty / ((x.type === 'au_buy' ? S.cfg.goldBuyFactor : f) || 1); }
+    const etfPx = p.etf || lastEtf, auEur = p.gold && p.fx ? p.gold / p.fx : lastAu;
+    const etfV = h.etf * (etfPx || 0), auV = h.oz * (auEur || 0) * f;
+    out.push({ t, value: etfV + auV + h.cash, inv: h.invested, etfV, auV, cash: h.cash, h, trades: day });
+  }
+  // Teraz: aktuálne ceny.
+  const h = holdings(), v = value(h);
+  out.push({ t: S.latest?.updated ? Date.parse(S.latest.updated) : now, value: v.total, inv: h.invested, etfV: v.etfV || 0, auV: v.auSell || 0, cash: h.cash, h, trades: [], now: true });
+  return out;
+}
+
+function portChart(box, legend) {
+  const ps = portSeries();
+  if (!ps) { [...box.querySelectorAll('svg,p')].forEach(n => n.remove()); box.insertAdjacentHTML('beforeend', '<p class="muted small">Graf sa zobrazí po zapísaní prvého obchodu v Portfóliu.</p>'); legend.innerHTML = ''; return; }
+  const ix = S.cfg.indices[S.idx], unit = t => t.qty > 0 ? ` · ${eur(t.sum / t.qty, 2)}/${t.type.startsWith('au') ? 'oz' : 'ks'}` : '';
+  const val = ps.map(p => [p.t, p.value]), inv = ps.map(p => [p.t, p.inv]);
+  const mcol = { dep: '#66706a', etf_buy: '#0f766e', etf_sell: '#0f766e', au_buy: '#b7791f', au_sell: '#b7791f' };
+  const markers = ps.flatMap(p => p.trades.length ? [{ t: p.t, v: p.inv, color: mcol[p.trades[p.trades.length - 1].type] }] : []);
+  drawChart(box, {
+    label: 'Vývoj portfólia', ml: 52, lines: [{ pts: val, color: '#14532d', width: 2 }, { pts: inv, color: '#66706a', width: 1.5, dash: '5 4', step: true }],
+    markers, yFmt: v => v >= 10000 ? nf(v / 1000, 0) + ' k' : v >= 1000 ? nf(v / 1000, 1) + ' k' : nf(v, 0),
+    tip: i => { const p = ps[i], z = p.value - p.inv;
+      return `<b>${p.now ? 'teraz' : new Date(p.t).toLocaleDateString('sk-SK')}</b><br>Hodnota ${eur(p.value)}<br>Vložené ${eur(p.inv)}<br>Zisk ${z >= 0 ? '+' : ''}${eur(z)}${p.inv ? ` (${nf((p.value / p.inv - 1) * 100, 1)} %)` : ''}`
+        + `<br><span style="opacity:.75">ETF ${eur(p.etfV)} · zlato ${eur(p.auV)} · hotovosť ${eur(p.cash)}</span>`
+        + p.trades.map(t => `<br>• ${TYPES[t.type]}${t.qty ? ' ' + nf(t.qty, 2) + (t.type.startsWith('au') ? ' oz' : ' ks') : ''} za ${eur(t.sum, 2)}${unit(t)}${t.sw ? ' · ' + t.sw : ''}`).join(''); },
+  });
+  legend.innerHTML = `<span><i style="border-top:2px solid #14532d"></i>Hodnota</span><span><i style="border-color:#66706a"></i>Vložené spolu</span><span><b style="color:#0f766e">●</b> ETF ${esc(ix.etf.ticker)}</span><span><b style="color:#b7791f">●</b> zlato</span><span><b style="color:#66706a">●</b> vklad</span>`;
 }
 
 // ---------- portfólio ----------
@@ -344,16 +481,47 @@ function renderPort() {
   const h = holdings(), v = value(h), ix = S.cfg.indices[S.idx];
   const today = new Date().toISOString().slice(0, 10);
   const tr = [...S.store.trades].sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id);
+  const pz = (a, b) => b ? `<span class="${a - b >= 0 ? 'pos' : 'neg'}">${a - b >= 0 ? '+' : ''}${eur(a - b)} (${nf((a / b - 1) * 100, 1)} %)</span>` : '—';
+  const auNowOz = v.auSell != null && h.oz > 0 ? v.auSell / h.oz : (S.latest?.quotes?.gold?.price ? S.latest.quotes.gold.price / v.fx * (S.cfg.goldSellFactor || 0.984) : null);
+  const unitP = t => t.qty > 0 ? `<br><span class="small muted">${eur(t.sum / t.qty, 2)}/${t.type.startsWith('au') ? 'oz' : 'ks'}</span>` : '';
   $('#v-port').innerHTML = `
   <div class="card">
     <h2>Súhrn</h2>
     <table>
-      <tr><td>Vložené spolu</td><td class="num">${eur(h.invested)}</td></tr>
-      <tr><td>ETF ${esc(ix.etf.ticker)} · ${nf(h.etf, 2)} ks × ${v.etfPx != null ? nf(v.etfPx) + ' €' : '—'}</td><td class="num">${v.etfV != null ? eur(v.etfV) : '—'}</td></tr>
-      <tr><td>Zlato · ${nf(h.oz, 2)} oz (spot ${eur(v.auSpot)})</td><td class="num">${eur(v.auSell)}</td></tr>
-      <tr><td>Hotovosť</td><td class="num">${eur(h.cash)}</td></tr>
       <tr><th>Hodnota portfólia</th><th class="num">${eur(v.total)}</th></tr>
+      <tr><td>Vložené spolu</td><td class="num">${eur(h.invested)}</td></tr>
+      <tr><td>Zisk / strata</td><td class="num">${pz(v.total, h.invested)}</td></tr>
+      <tr><td>Hotovosť</td><td class="num">${eur(h.cash)}</td></tr>
     </table>
+  </div>
+  <div class="card">
+    <h2>Vývoj portfólia</h2>
+    <div id="pchart" class="chartbox"><div class="tip"></div></div>
+    <div class="legend" id="plegend"></div>
+    <div class="small muted" style="margin-top:6px">Ťukni do grafu: hodnota, vložené peniaze a obchody v daný deň aj s nákupnou cenou.</div>
+  </div>
+  <div class="card">
+    <h2>ETF ${esc(ix.etf.ticker)}</h2>
+    <div class="kv">
+      <span>Množstvo</span><span>${nf(h.etf, 2)} ks</span>
+      <span>Priemerná nákupná cena</span><span>${h.etf > 0 ? eur(h.etfCost / h.etf, 2) + '/ks' : '—'}</span>
+      <span>Aktuálna cena</span><span>${v.etfPx != null ? eur(v.etfPx, 2) + '/ks' : '—'}</span>
+      <span>Nakúpené za</span><span>${eur(h.etfCost)}</span>
+      <span>Hodnota teraz</span><span>${v.etfV != null ? eur(v.etfV) : '—'}</span>
+      <span>Zisk</span><span>${v.etfV != null && h.etfCost ? pz(v.etfV, h.etfCost) : '—'}</span>
+    </div>
+  </div>
+  <div class="card">
+    <h2>Zlato</h2>
+    <div class="kv">
+      <span>Množstvo</span><span>${nf(h.oz, 2)} oz</span>
+      <span>Priemerná vstupná cena</span><span>${h.oz > 0 ? eur(h.auCost / h.oz, 0) + '/oz' : '—'}</span>
+      <span>Výkupná cena teraz</span><span>${auNowOz ? eur(auNowOz, 0) + '/oz' : '—'}</span>
+      <span>Spot teraz</span><span>${S.latest?.quotes?.gold?.price ? eur(S.latest.quotes.gold.price / v.fx, 0) + '/oz' : '—'}</span>
+      <span>Nakúpené za</span><span>${eur(h.auCost)}</span>
+      <span>Hodnota teraz (výkup)</span><span>${eur(v.auSell)}</span>
+      <span>Zisk</span><span>${h.auCost ? pz(v.auSell, h.auCost) : '—'}</span>
+    </div>
   </div>
   <div class="card">
     <h2>Zapísať obchod</h2>
@@ -369,7 +537,7 @@ function renderPort() {
   </div>
   <div class="card">
     <h2>História obchodov</h2>
-    ${tr.length ? `<table>${tr.map(t => `<tr><td>${new Date(t.date).toLocaleDateString('sk-SK')}<br><span class="small muted">${TYPES[t.type]}${t.sw ? ' · ' + t.sw : ''}</span></td><td class="num">${t.qty ? nf(t.qty, 2) : ''}</td><td class="num">${eur(+t.sum, 2)}</td><td><button class="del" data-del="${t.id}" aria-label="Zmazať">×</button></td></tr>`).join('')}</table>` : '<div class="small muted">Zatiaľ žiadne obchody.</div>'}
+    ${tr.length ? `<table>${tr.map(t => `<tr><td>${new Date(t.date).toLocaleDateString('sk-SK')}<br><span class="small muted">${TYPES[t.type]}${t.sw ? ' · ' + t.sw : ''}</span></td><td class="num">${t.qty ? nf(t.qty, 2) + (t.type.startsWith('au') ? ' oz' : ' ks') : ''}</td><td class="num">${eur(+t.sum, 2)}${unitP(t)}</td><td><button class="del" data-del="${t.id}" aria-label="Zmazať">×</button></td></tr>`).join('')}</table>` : '<div class="small muted">Zatiaľ žiadne obchody.</div>'}
   </div>
   <div class="card">
     <h2>Nastavenia</h2>
@@ -380,6 +548,11 @@ function renderPort() {
       <button class="btn ghost" id="exp">Záloha (export)</button>
       <label class="btn ghost" style="cursor:pointer">Obnoviť zo zálohy<input type="file" id="imp" accept="application/json" hidden></label>
     </div>
+    <div class="row" style="margin-top:12px;align-items:center">
+      <span class="small" style="flex:1"><b>PIN zámok:</b> ${getPin() ? 'zapnutý' : 'vypnutý'}</span>
+      ${getPin() ? '<button class="btn ghost" id="pinChg">Zmeniť PIN</button><button class="btn ghost" id="pinOff">Vypnúť</button>' : '<button class="btn ghost" id="pinOn">Nastaviť PIN</button>'}
+    </div>
+    <div class="small muted" style="margin-top:8px">PIN chráni aplikáciu pred nahliadnutím, dáta nie sú šifrované. Záloha PIN neobsahuje.</div>
     <div class="small muted" style="margin-top:8px">Obchody sa ukladajú len v tomto telefóne. Hladiny sa menia v súbore config.json v repozitári.</div>
   </div>`;
   $('#f').onsubmit = e => {
@@ -391,6 +564,10 @@ function renderPort() {
     S.store.trades.push(t); save(); render();
   };
   $('#v-port').querySelectorAll('[data-del]').forEach(b => b.onclick = () => { if (confirm('Zmazať tento záznam?')) { S.store.trades = S.store.trades.filter(t => t.id != b.dataset.del); save(); render(); } });
+  if ($('#pinOn')) $('#pinOn').onclick = () => openLock('set');
+  if ($('#pinChg')) $('#pinChg').onclick = () => openLock('verify', () => openLock('set'));
+  if ($('#pinOff')) $('#pinOff').onclick = () => openLock('verify', () => { setPin(null); render(); });
+  portChart($('#pchart'), $('#plegend'));
   $('#fs').onchange = e => { S.store.primary = S.idx = e.target.value; save(); render(); };
   $('#exp').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(S.store, null, 1)], { type: 'application/json' })); a.download = 'ratio-signal-zaloha-' + today + '.json'; a.click(); };
   $('#imp').onchange = async e => { try { const d = JSON.parse(await e.target.files[0].text()); if (!Array.isArray(d.trades)) throw 0; if (confirm('Nahradiť aktuálne obchody zálohou?')) { S.store = d; save(); S.idx = d.primary || S.idx; render(); } } catch { alert('Súbor nie je platná záloha.'); } };
@@ -453,6 +630,62 @@ function renderStrat() {
   </div>`;
   $('#segS').onclick = e => { const i = e.target.dataset.s; if (i) { S.sidx = i; renderStrat(); } };
 }
+
+// ---------- PIN zámok (bez šifrovania, len ochrana pred nahliadnutím) ----------
+const PINK = 'ratio-signal-pin';
+const getPin = () => { try { return localStorage.getItem(PINK); } catch { return null; } };
+const setPin = p => { try { p ? localStorage.setItem(PINK, p) : localStorage.removeItem(PINK); } catch {} };
+const LK = { mode: null, buf: '', first: '', then: null, bad: 0, until: 0, hiddenAt: 0 };
+function lockUi(title, msg = '') {
+  $('#lockT').textContent = title; $('#lockM').textContent = msg;
+  [...$('#lockD').children].forEach((d, i) => d.classList.toggle('f', i < LK.buf.length));
+  $('#lockP').querySelector('[data-k="x"]').style.visibility = LK.mode === 'unlock' ? 'hidden' : 'visible';
+  $('#lockF').style.display = LK.mode === 'unlock' ? '' : 'none';
+}
+// mode: 'unlock' pri spustení, 'verify' pred zmenou/vypnutím, 'set' nový PIN (2× zadať)
+function openLock(mode, then) {
+  LK.mode = mode; LK.buf = ''; LK.first = ''; LK.then = then || null;
+  $('#lock').classList.remove('hidden');
+  if (mode === 'unlock') document.body.classList.add('locked');
+  lockUi(mode === 'set' ? 'Zadaj nový 4-miestny PIN' : 'Zadaj PIN');
+}
+function closeLock() { $('#lock').classList.add('hidden'); document.body.classList.remove('locked'); LK.mode = null; }
+function wrongPin() {
+  LK.buf = ''; LK.bad++;
+  const d = $('#lockD'); d.classList.remove('shake'); void d.offsetWidth; d.classList.add('shake');
+  if (LK.bad >= 5) { LK.until = Date.now() + 30e3; LK.bad = 0; }
+  lockUi($('#lockT').textContent, LK.until > Date.now() ? 'Veľa pokusov, počkaj 30 sekúnd.' : 'Nesprávny PIN');
+}
+function pinDone() {
+  const p = LK.buf;
+  if (LK.mode === 'set') {
+    if (!LK.first) { LK.first = p; LK.buf = ''; return lockUi('Zopakuj nový PIN'); }
+    if (p !== LK.first) { LK.first = ''; LK.buf = ''; return lockUi('Zadaj nový 4-miestny PIN', 'PIN sa nezhodoval, skús znova.'); }
+    setPin(p); closeLock(); render(); return;
+  }
+  if (p !== getPin()) return wrongPin();
+  LK.bad = 0; const then = LK.then; closeLock(); if (then) then();
+}
+$('#lockP').onclick = e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.k === 'x') return closeLock();
+  if (b.dataset.k === 'b') { LK.buf = LK.buf.slice(0, -1); return lockUi($('#lockT').textContent); }
+  if (LK.until > Date.now()) return lockUi($('#lockT').textContent, `Počkaj ${Math.ceil((LK.until - Date.now()) / 1e3)} s.`);
+  if (LK.buf.length < 4) LK.buf += b.textContent;
+  lockUi($('#lockT').textContent);
+  if (LK.buf.length === 4) setTimeout(pinDone, 120);
+};
+$('#lockF').onclick = () => {
+  if (confirm('PIN nie je možné obnoviť. Chceš zmazať PIN aj všetky zapísané obchody v tomto telefóne? Potom ich môžeš obnoviť zo zálohy.')) {
+    setPin(null); S.store = { trades: [] }; save(); closeLock(); render();
+  }
+};
+// Po návrate do aplikácie (dlhšie ako 1 minúta na pozadí) sa znova zamkne.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') LK.hiddenAt = Date.now();
+  else if (getPin() && LK.mode !== 'unlock' && LK.hiddenAt && Date.now() - LK.hiddenAt > 60e3) openLock('unlock');
+});
+if (getPin()) openLock('unlock');
 
 function render() {
   if (!S.cfg) return;
