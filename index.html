@@ -164,7 +164,13 @@ function advice(k, r, h) {
   if (tag === 'H2') watch.push(['L1', L.L1]);
   if (tag === 'L1') watch.push(['L2', L.L2], ['H1', L.H1]);
   const txt = watch.map(([n, v]) => `${n} ${nf(v)} (${v > r ? '+' : ''}${nf((v / r - 1) * 100, 1)} %)`).join(' · ');
-  return { alert: false, what: 'Žiadny presun', why: 'Najbližšie hladiny: ' + txt };
+  const d = n => `${n} ${nf(L[n])} (${L[n] > r ? '+' : ''}${nf((L[n] / r - 1) * 100, 1)}\u00a0%)`.replace(' ', '\u00a0');
+  const why = (tag === '' || tag === 'L2')
+    ? `Si v akciách, preto ťa čaká až signál <b>${d('H1')}</b>. Hladiny L1 a L2 sa ťa teraz netýkajú, nemáš zlato na predaj.`
+    : tag === 'H2'
+    ? `Si v zlate, preto ťa čaká až signál <b>${d('L1')}</b>. Hladiny H1 a H2 sa ťa teraz netýkajú, nemáš akcie na predaj.`
+    : 'Najbližší signál na presun: <b>' + txt + '</b>';
+  return { alert: false, what: 'Žiadny presun', why: why + `<div class="muted" style="margin-top:4px">Vzdialenosť hladín: ${['L2', 'L1', 'H1', 'H2'].map(d).join(' · ')}</div>` };
 }
 
 function phaseText(h, k) {
