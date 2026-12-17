@@ -36,6 +36,15 @@ main{max-width:720px;margin:0 auto;padding:12px 12px 96px}
 .scale .tick span{position:absolute;top:21px;left:50%;transform:translateX(-50%);font-size:11px;color:var(--muted);white-space:nowrap}
 .scale .tick b{position:absolute;top:-14px;left:50%;transform:translateX(-50%);font-size:10px;color:var(--muted)}
 .scale .now{position:absolute;top:11px;width:22px;height:22px;margin-left:-11px;border-radius:50%;background:var(--accent);border:3px solid #fff;box-shadow:0 0 0 1px var(--accent)}
+.zone td{font-size:13px}
+.zone tr.here td{background:#eef4ff;font-weight:600}
+.zone .lv{white-space:nowrap;font-variant-numeric:tabular-nums}
+.tree{list-style:none;margin:0;padding:0;counter-reset:q}
+.tree>li{position:relative;padding:8px 0 8px 34px;border-bottom:1px solid var(--line);font-size:14px}
+.tree>li:before{counter-increment:q;content:counter(q);position:absolute;left:0;top:8px;width:24px;height:24px;border-radius:50%;background:var(--accent);color:#fff;font-size:13px;font-weight:700;text-align:center;line-height:24px}
+.tree .yes{display:block;margin-top:3px;font-weight:600}
+.tree .no{display:block;color:var(--muted);font-size:12px}
+ul.rules{margin:0;padding-left:18px;font-size:14px}ul.rules li{margin:4px 0}
 table{width:100%;border-collapse:collapse;font-size:14px}
 td,th{padding:6px 4px;border-bottom:1px solid var(--line);text-align:left}
 td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
@@ -78,11 +87,13 @@ form.grid input,form.grid select{width:100%}
       <div class="legend" id="legend"></div>
     </div>
   </section>
+  <section id="v-strat" class="hidden"></section>
   <section id="v-port" class="hidden"></section>
 </main>
 <nav class="tabs">
   <button data-v="home" class="on">Prehľad</button>
   <button data-v="chart">Graf</button>
+  <button data-v="strat">Stratégia</button>
   <button data-v="port">Portfólio</button>
 </nav>
 <script>
@@ -368,17 +379,76 @@ function renderPort() {
   $('#imp').onchange = async e => { try { const d = JSON.parse(await e.target.files[0].text()); if (!Array.isArray(d.trades)) throw 0; if (confirm('Nahradiť aktuálne obchody zálohou?')) { S.store = d; save(); S.idx = d.primary || S.idx; render(); } } catch { alert('Súbor nie je platná záloha.'); } };
 }
 
+function renderStrat() {
+  const el = $('#v-strat');
+  const k = S.sidx || S.idx, ix = S.cfg.indices[k], L = ix.levels;
+  const r = S.latest?.ratios?.[k];
+  const et = esc(ix.etf.ticker), lf = v => nf(v, v >= 10 ? 0 : 2);
+  const zones = [
+    { t: r => r > L.H2, lv: `nad ${lf(L.H2)}`, n: 'H2', a: `Predaj zvyšok akcií (${et}) a kúp zlato`, p: '100 % zlato', c: 'p-gold' },
+    { t: r => r > L.H1, lv: `nad ${lf(L.H1)}`, n: 'H1', a: `Predaj 50 % akcií (${et}) a kúp zlato`, p: '50 / 50', c: 'p-gold' },
+    { t: r => r > L.M, lv: `${lf(L.M)} – ${lf(L.H1)}`, n: '', a: 'Žiadny presun. Mesačný vklad sporiť na 1 oz zlata', p: 'drž', c: '' },
+    { t: r => r > L.L1, lv: `${lf(L.L1)} – ${lf(L.M)}`, n: '', a: `Žiadny presun. Mesačný vklad do ETF ${et}`, p: 'drž', c: '' },
+    { t: r => r > L.L2, lv: `${lf(L.L1)} a menej`, n: 'L1', a: `Predaj 50 % zlata a kúp ETF ${et}`, p: '50 / 50', c: 'p-stock' },
+    { t: () => true, lv: `${lf(L.L2)} a menej`, n: 'L2', a: `Predaj zvyšok zlata a kúp ETF ${et}`, p: '100 % akcie', c: 'p-stock' }
+  ];
+  const here = r == null ? -1 : zones.findIndex(z => z.t(r));
+  el.innerHTML = `
+  <div class="card">
+    <h2>Princíp</h2>
+    <div class="small">Ratio = hodnota indexu ÷ cena 1 unce zlata. <b>Nízke ratio</b> znamená, že akcie sú voči zlatu lacné, preto sa drží viac akcií. <b>Vysoké ratio</b> znamená, že akcie sú drahé, preto sa presúva do zlata. Pravidlá sú pevné, aby rozhodovanie nebolo emotívne.</div>
+  </div>
+  <div class="card">
+    <div class="seg" id="segS">${Object.entries(S.cfg.indices).map(([i, v]) => `<button data-s="${i}" class="${i === k ? 'on' : ''}">${esc(v.name)}</button>`).join('')}</div>
+    <h2>${esc(ix.name)} ÷ zlato: hladiny</h2>
+    <table class="zone">
+      <tr><th>Ratio</th><th>Čo urobiť</th><th class="num">Cieľ</th></tr>
+      ${zones.map((z, i) => `<tr class="${i === here ? 'here' : ''}"><td class="lv">${z.n ? `<span class="pill ${z.c}">${z.n}</span><br>` : ''}${z.lv}</td><td>${z.a}${i === here ? `<br><span class="small" style="color:var(--accent)">◀ teraz ${nf(r)}</span>` : ''}</td><td class="num small">${z.p}</td></tr>`).join('')}
+    </table>
+    <div class="small muted" style="margin-top:6px">Stred M ${lf(L.M)} rozhoduje iba o mesačnom vklade. ETF: ${esc(ix.etf.name)}, ${esc(ix.etf.isin)}.</div>
+  </div>
+  <div class="card">
+    <h2>Mesačný vklad (prvý obchodný deň)</h2>
+    <ul class="rules">
+      <li>Ratio <b>${lf(L.M)} a menej</b> → celý vklad do ETF ${et}.</li>
+      <li>Ratio <b>nad ${lf(L.M)}</b> → vklad odložiť na zlato. Mincu 1 oz kúp, keď nasporíš na celú uncu.</li>
+      <li>O vklade rozhoduje ratio v deň vkladu. Pohyb počas mesiaca na vklad nemá vplyv.</li>
+    </ul>
+  </div>
+  <div class="card">
+    <h2>Rozhodovací strom pri notifikácii</h2>
+    <ol class="tree">
+      <li>Je ratio nad H2 ${lf(L.H2)} a posledný presun nebol H2?<span class="yes">Áno → predaj všetky akcie, kúp zlato, zapíš H2.</span><span class="no">Nie → pokračuj.</span></li>
+      <li>Je ratio nad H1 ${lf(L.H1)} a posledný presun nebol H1 ani H2?<span class="yes">Áno → predaj 50 % akcií, kúp zlato, zapíš H1.</span><span class="no">Nie → pokračuj.</span></li>
+      <li>Je ratio ${lf(L.L2)} a menej a posledný presun nebol L2?<span class="yes">Áno → predaj všetko zlato, kúp ETF, zapíš L2.</span><span class="no">Nie → pokračuj.</span></li>
+      <li>Je ratio ${lf(L.L1)} a menej a posledný presun nebol L1 ani L2?<span class="yes">Áno → predaj 50 % zlata, kúp ETF, zapíš L1.</span><span class="no">Nie → nič nerob, iba mesačný vklad.</span></li>
+    </ol>
+  </div>
+  <div class="card">
+    <h2>Pravidlá presunu</h2>
+    <ul class="rules">
+      <li>Presun sa robí <b>kedykoľvek počas mesiaca</b>, keď ratio dosiahne H1, H2, L1 alebo L2 (príde notifikácia).</li>
+      <li>Každá hladina platí <b>raz za cyklus</b>. H1 sa môže opakovať až po presune na L1 alebo L2, a naopak.</li>
+      <li>Najprv predaj, potom za získané peniaze nakúp druhé aktívum. Mince predávaj po celých unciach.</li>
+      <li>Obchod zapíš v Portfóliu s označením presunu, aby aplikácia vedela fázu cyklu.</li>
+      <li>Hlavný index stratégie je ${esc(S.cfg.indices[S.idx].name)} (zmeníš v Portfóliu). Druhý index slúži na porovnanie.</li>
+    </ul>
+  </div>`;
+  $('#segS').onclick = e => { const i = e.target.dataset.s; if (i) { S.sidx = i; renderStrat(); } };
+}
+
 function render() {
   if (!S.cfg) return;
   if (S.view === 'home') renderHome();
   if (S.view === 'chart') renderChart();
+  if (S.view === 'strat') renderStrat();
   if (S.view === 'port') renderPort();
 }
 
 document.querySelectorAll('nav.tabs button').forEach(b => b.onclick = () => {
   S.view = b.dataset.v;
   document.querySelectorAll('nav.tabs button').forEach(x => x.classList.toggle('on', x === b));
-  ['home', 'chart', 'port'].forEach(v => $('#v-' + v).classList.toggle('hidden', v !== S.view));
+  ['home', 'chart', 'strat', 'port'].forEach(v => $('#v-' + v).classList.toggle('hidden', v !== S.view));
   render(); scrollTo(0, 0);
 });
 $('#segIdx').onclick = e => { const k = e.target.dataset.i; if (k) { S.cidx = k; renderChart(); } };
