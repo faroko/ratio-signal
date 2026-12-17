@@ -1,0 +1,22 @@
+{
+  "appName": "Ratio signál",
+  "dataUrl": "https://raw.githubusercontent.com/faroko/ratio-signal/data/",
+  "appUrl": "https://faroko.github.io/ratio-signal/",
+  "primary": "spx",
+  "indices": {
+    "spx": {
+      "name": "S&P 500",
+      "symbol": "^GSPC",
+      "levels": { "L2": 1.43, "L1": 1.69, "M": 2.01, "H1": 2.39, "H2": 2.54 },
+      "etf": { "name": "iShares Core S&P 500 UCITS ETF (Acc)", "isin": "IE00B5BMR087", "ticker": "SXR8", "symbol": "SXR8.DE" }
+    },
+    "dow": {
+      "name": "Dow Jones",
+      "symbol": "^DJI",
+      "levels": { "L2": 12, "L1": 14, "M": 17, "H1": 20, "H2": 22 },
+      "etf": { "name": "iShares Dow Jones Industrial Average UCITS ETF (Acc)", "isin": "IE00B53L4350", "ticker": "SXRU", "symbol": "SXRU.DE" }
+    }
+  },
+  "goldBuyFactor": 1.025,
+  "goldSellFactor": 0.984
+}

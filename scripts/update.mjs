@@ -1,0 +1,142 @@
+// Ratio signál: stiahne aktuálne ceny, vypočíta ratio, pri prekročení hladiny pošle notifikáciu cez ntfy.
+// Spúšťa ho GitHub Actions každých 30 minút. Vstup: datadir/ (posledný stav z vetvy "data"), výstup: out/.
+import fs from 'node:fs';
+
+const cfg = JSON.parse(fs.readFileSync('config.json', 'utf8'));
+let DATA, OUT, now;
+const UA = { 'User-Agent': 'Mozilla/5.0 (ratio-signal; github actions)' };
+
+const readJson = (p, fallback) => { try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return fallback; } };
+const fmt = (x, d = 2) => Number(x).toLocaleString('sk-SK', { minimumFractionDigits: d, maximumFractionDigits: d });
+
+async function yahoo(sym) {
+  for (const host of ['query1', 'query2']) {
+    try {
+      const r = await fetch(`https://${host}.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym)}?range=1d&interval=5m`, { headers: UA });
+      if (!r.ok) continue;
+      const j = await r.json();
+      const m = j?.chart?.result?.[0]?.meta;
+      const p = m?.regularMarketPrice;
+      if (p > 0) return { price: p, time: (m.regularMarketTime || 0) * 1000, src: `yahoo ${sym}` };
+    } catch { /* skúsi ďalší */ }
+  }
+  return null;
+}
+
+async function stooq(sym) {
+  try {
+    const key = process.env.STOOQ_APIKEY ? `&apikey=${process.env.STOOQ_APIKEY}` : '';
+    const r = await fetch(`https://stooq.com/q/l/?s=${sym}&f=sd2t2c&h&e=csv${key}`, { headers: UA });
+    if (!r.ok) return null;
+    const line = (await r.text()).trim().split('\n')[1];
+    if (!line) return null;
+    const [, d, t, c] = line.split(',');
+    const p = parseFloat(c);
+    if (p > 0) return { price: p, time: Date.parse(`${d}T${t}Z`) || now.getTime(), src: `stooq ${sym}` };
+  } catch { /* nič */ }
+  return null;
+}
+
+async function getQuotes() {
+  const [spx, dow, eur, sxr8, sxru] = await Promise.all([
+    yahoo(cfg.indices.spx.symbol), yahoo(cfg.indices.dow.symbol), yahoo('EURUSD=X'),
+    yahoo(cfg.indices.spx.etf.symbol), yahoo(cfg.indices.dow.etf.symbol),
+  ]);
+  // Zlato: spotová cena zo Stooq, ak nie je dostupná, tak futures z Yahoo (býva o pár desatín % vyššie).
+  const gold = (await stooq('xauusd')) || (await yahoo('GC=F'));
+  return { spx, dow, gold, eur, etf: { spx: sxr8, dow: sxru } };
+}
+
+async function notify(title, message, tags = ['chart_with_upwards_trend'], priority = 4) {
+  const topic = process.env.NTFY_TOPIC;
+  if (!topic) { console.log('[ntfy vypnuté]', title, '|', message); return; }
+  const r = await fetch('https://ntfy.sh/', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ topic, title, message, tags, priority, click: cfg.appUrl }),
+  });
+  console.log('ntfy', r.status, title);
+}
+
+// Udalosti prekročenia hladín medzi predošlou a aktuálnou hodnotou ratio.
+export function crossings(prev, cur, L) {
+  const ev = [];
+  if (!(prev > 0) || !(cur > 0)) return ev;
+  if (prev <= L.H2 && cur > L.H2) ev.push({ level: 'H2', text: `nad H2 (${fmt(L.H2)}): predaj zvyšok akcií za zlato` });
+  else if (prev <= L.H1 && cur > L.H1) ev.push({ level: 'H1', text: `nad H1 (${fmt(L.H1)}): predaj 50 % akcií za zlato, ak ešte nie je predaná` });
+  if (prev > L.L2 && cur <= L.L2) ev.push({ level: 'L2', text: `na L2 (${fmt(L.L2)}) alebo nižšie: predaj zvyšok zlata za akcie` });
+  else if (prev > L.L1 && cur <= L.L1) ev.push({ level: 'L1', text: `na L1 (${fmt(L.L1)}) alebo nižšie: predaj 50 % zlata za akcie, ak ešte nie je predaná` });
+  return ev;
+}
+
+export async function main() {
+  DATA = process.env.DATA_DIR || 'datadir';
+  OUT = process.env.OUT_DIR || 'out';
+  now = new Date(process.env.NOW || Date.now());
+  fs.mkdirSync(OUT, { recursive: true });
+  const state = readJson(`${DATA}/state.json`, { last: {}, notified: {}, monthMsg: null, fail: 0 });
+  const history = readJson(`${DATA}/history.json`, null) || readJson('seed/history.json', { rows: [] });
+  const recent = readJson(`${DATA}/recent.json`, []);
+  const prevLatest = readJson(`${DATA}/latest.json`, null);
+
+  const q = await getQuotes();
+  const ok = q.spx && q.dow && q.gold;
+  if (!ok) {
+    state.fail = (state.fail || 0) + 1;
+    console.log('Chýbajú ceny:', JSON.stringify(q));
+    if (state.fail === 12) await notify('Ratio signál: chyba dát', 'Už 6 hodín sa nedarí stiahnuť ceny. Skontroluj GitHub Actions.', ['warning'], 3);
+    if (prevLatest) fs.writeFileSync(`${OUT}/latest.json`, JSON.stringify({ ...prevLatest, stale: true, checked: now.toISOString() }));
+  } else {
+    state.fail = 0;
+    const ratios = { spx: q.spx.price / q.gold.price, dow: q.dow.price / q.gold.price };
+    const latest = {
+      updated: now.toISOString(),
+      quotes: { spx: q.spx, dow: q.dow, gold: q.gold, eurusd: q.eur, etf: q.etf },
+      ratios,
+    };
+    fs.writeFileSync(`${OUT}/latest.json`, JSON.stringify(latest));
+
+    // Prekročenia hladín.
+    for (const k of ['spx', 'dow']) {
+      const L = cfg.indices[k].levels;
+      for (const e of crossings(state.last?.[k], ratios[k], L)) {
+        const key = `${k}-${e.level}`;
+        const lastT = state.notified?.[key] || 0;
+        if (now.getTime() - lastT < 72 * 3600e3) continue; // ochrana proti opakovaniu pri kmitaní okolo hladiny
+        state.notified = { ...state.notified, [key]: now.getTime() };
+        await notify(`${cfg.indices[k].name}/zlato: ${fmt(ratios[k])}`, `Ratio ${e.text}.`, ['rotating_light'], 5);
+      }
+    }
+    state.last = ratios;
+
+    // Krátka história pre graf posledných dní (max. 45 dní).
+    recent.push([now.getTime(), +q.spx.price.toFixed(2), +q.dow.price.toFixed(2), +q.gold.price.toFixed(2)]);
+    while (recent.length && recent[0][0] < now.getTime() - 45 * 86400e3) recent.shift();
+
+    // Aktuálny mesiac v mesačnej histórii.
+    const month = now.toISOString().slice(0, 7);
+    const row = [month, +q.dow.price.toFixed(2), +q.spx.price.toFixed(2), +q.gold.price.toFixed(2), q.eur ? +q.eur.price.toFixed(4) : null];
+    const rows = history.rows || [];
+    if (rows.length && rows[rows.length - 1][0] === month) rows[rows.length - 1] = row; else rows.push(row);
+    history.rows = rows;
+
+    // Mesačná správa o vklade: prvý beh v novom mesiaci v pracovný deň po otvorení burzy v USA.
+    const dow = now.getUTCDay();
+    if (state.monthMsg !== month && dow >= 1 && dow <= 5 && now.getUTCHours() >= 15) {
+      state.monthMsg = month;
+      const lines = ['spx', 'dow'].map(k => {
+        const L = cfg.indices[k].levels, r = ratios[k];
+        return `${cfg.indices[k].name}: ratio ${fmt(r)} → vklad ${r <= L.M ? 'do akcií (ETF)' : 'na sporenie 1 oz zlata'}`;
+      });
+      await notify('Mesačný vklad', lines.join('\n'), ['calendar'], 3);
+      fs.writeFileSync(`${OUT}/.monthly`, month);
+    }
+  }
+
+  fs.writeFileSync(`${OUT}/state.json`, JSON.stringify(state));
+  fs.writeFileSync(`${OUT}/history.json`, JSON.stringify(history));
+  fs.writeFileSync(`${OUT}/recent.json`, JSON.stringify(recent));
+}
+
+if (process.argv[1] && process.argv[1].endsWith('update.mjs')) {
+  main().catch(e => { console.error(e); process.exit(1); });
+}

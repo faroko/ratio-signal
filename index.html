@@ -1,0 +1,393 @@
+<!doctype html>
+<html lang="sk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ratio signál</title>
+<meta name="theme-color" content="#14532d">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/fav-64.png">
+<link rel="apple-touch-icon" href="icons/apple-180.png">
+<style>
+:root{--bg:#f4f5f2;--card:#fff;--ink:#1c1f1d;--muted:#66706a;--line:#e2e5e0;--stock:#0f766e;--stock-bg:#e3f4f1;--gold:#b7791f;--gold-bg:#fbf1de;--warn:#b42318;--warn-bg:#fdecea;--accent:#14532d}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header{position:sticky;top:0;z-index:5;background:var(--accent);color:#fff;padding:calc(10px + env(safe-area-inset-top)) 16px 10px;display:flex;align-items:center;gap:10px}
+header h1{font-size:17px;margin:0;font-weight:600;flex:1}
+header small{opacity:.85;font-size:12px}
+header button{background:rgba(255,255,255,.15);border:0;color:#fff;border-radius:8px;padding:6px 10px;font-size:14px}
+main{max-width:720px;margin:0 auto;padding:12px 12px 96px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin:0 0 12px}
+.card h2{font-size:13px;font-weight:600;color:var(--muted);margin:0 0 6px;text-transform:uppercase;letter-spacing:.04em}
+.big{font-size:40px;font-weight:700;line-height:1.1}
+.row{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}
+.muted{color:var(--muted)}
+.small{font-size:13px}
+.pill{display:inline-block;border-radius:999px;padding:2px 10px;font-size:13px;font-weight:600}
+.p-stock{background:var(--stock-bg);color:var(--stock)}
+.p-gold{background:var(--gold-bg);color:var(--gold)}
+.p-warn{background:var(--warn-bg);color:var(--warn)}
+.rec{border-left:5px solid var(--accent)}
+.rec.alert{border-left-color:var(--warn);background:#fffafa}
+.rec .what{font-size:19px;font-weight:700;margin:2px 0 4px}
+.scale{position:relative;height:46px;margin:14px 4px 4px}
+.scale .bar{position:absolute;left:0;right:0;top:18px;height:8px;border-radius:4px;background:linear-gradient(90deg,var(--stock-bg),#eef0ec 50%,var(--gold-bg))}
+.scale .tick{position:absolute;top:12px;width:2px;height:20px;background:#9aa39d}
+.scale .tick span{position:absolute;top:21px;left:50%;transform:translateX(-50%);font-size:11px;color:var(--muted);white-space:nowrap}
+.scale .tick b{position:absolute;top:-14px;left:50%;transform:translateX(-50%);font-size:10px;color:var(--muted)}
+.scale .now{position:absolute;top:11px;width:22px;height:22px;margin-left:-11px;border-radius:50%;background:var(--accent);border:3px solid #fff;box-shadow:0 0 0 1px var(--accent)}
+table{width:100%;border-collapse:collapse;font-size:14px}
+td,th{padding:6px 4px;border-bottom:1px solid var(--line);text-align:left}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+nav.tabs{position:fixed;bottom:0;left:0;right:0;background:#fff;border-top:1px solid var(--line);display:flex;padding-bottom:env(safe-area-inset-bottom);z-index:6}
+nav.tabs button{flex:1;border:0;background:none;padding:12px 4px;font-size:14px;color:var(--muted);font-weight:600}
+nav.tabs button.on{color:var(--accent);box-shadow:inset 0 3px 0 var(--accent)}
+.seg{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 8px}
+.seg button{border:1px solid var(--line);background:#fff;border-radius:8px;padding:6px 10px;font-size:13px}
+.seg button.on{background:var(--accent);color:#fff;border-color:var(--accent)}
+#chart{position:relative}
+#chart svg{width:100%;height:auto;display:block;touch-action:pan-y}
+#tip{position:absolute;pointer-events:none;background:#1c1f1d;color:#fff;font-size:12px;border-radius:6px;padding:4px 7px;white-space:nowrap;display:none}
+form.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+form.grid label{display:flex;flex-direction:column;font-size:12px;color:var(--muted);gap:3px}
+form.grid input,form.grid select{font:inherit;padding:8px;border:1px solid var(--line);border-radius:8px;background:#fff;color:var(--ink)}
+form.grid .full{grid-column:1/-1}
+form.grid>*{min-width:0}
+form.grid input,form.grid select{width:100%}
+.btn{border:0;border-radius:10px;padding:10px 14px;font:inherit;font-weight:600;background:var(--accent);color:#fff}
+.btn.ghost{background:#fff;color:var(--accent);border:1px solid var(--line)}
+.del{border:0;background:none;color:var(--warn);font-size:16px;padding:0 4px}
+.legend{display:flex;gap:12px;flex-wrap:wrap;font-size:12px;color:var(--muted);margin-top:6px}
+.legend i{display:inline-block;width:14px;height:0;border-top:2px dashed;vertical-align:middle;margin-right:4px}
+.hidden{display:none}
+</style>
+</head>
+<body>
+<header>
+  <h1>Ratio signál</h1>
+  <small id="upd">načítavam…</small>
+  <button id="refresh" aria-label="Obnoviť">↻</button>
+</header>
+<main>
+  <section id="v-home"></section>
+  <section id="v-chart" class="hidden">
+    <div class="card">
+      <div class="seg" id="segIdx"></div>
+      <div class="seg" id="segRange"></div>
+      <div id="chart"><div id="tip"></div></div>
+      <div class="legend" id="legend"></div>
+    </div>
+  </section>
+  <section id="v-port" class="hidden"></section>
+</main>
+<nav class="tabs">
+  <button data-v="home" class="on">Prehľad</button>
+  <button data-v="chart">Graf</button>
+  <button data-v="port">Portfólio</button>
+</nav>
+<script>
+'use strict';
+const $ = s => document.querySelector(s);
+const nf = (x, d = 2) => (x == null || isNaN(x)) ? '—' : Number(x).toLocaleString('sk-SK', { minimumFractionDigits: d, maximumFractionDigits: d });
+const eur = (x, d = 0) => (x == null || isNaN(x)) ? '—' : nf(x, d) + ' €';
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const LS = 'ratio-signal-v1';
+const S = { cfg: null, latest: null, history: null, recent: [], view: 'home', range: 'all', idx: null,
+  store: (() => { try { return JSON.parse(localStorage.getItem(LS)) || {}; } catch { return {}; } })() };
+S.store.trades = S.store.trades || [];
+const save = () => { try { localStorage.setItem(LS, JSON.stringify(S.store)); } catch {} };
+
+const TYPES = { dep: 'Vklad hotovosti', etf_buy: 'Nákup ETF', etf_sell: 'Predaj ETF', au_buy: 'Nákup zlata', au_sell: 'Predaj zlata' };
+const SWITCH = { '': '—', H1: 'H1: 50 % akcií → zlato', H2: 'H2: zvyšok akcií → zlato', L1: 'L1: 50 % zlata → akcie', L2: 'L2: zvyšok zlata → akcie' };
+
+async function getJson(url) { const r = await fetch(url, { cache: 'no-store' }); if (!r.ok) throw new Error(url + ' ' + r.status); return r.json(); }
+
+async function load() {
+  $('#upd').textContent = 'načítavam…';
+  try { S.cfg = await getJson('config.json'); } catch (e) { $('#upd').textContent = 'chyba konfigurácie'; return; }
+  S.idx = S.idx || S.store.primary || S.cfg.primary;
+  const base = S.cfg.dataUrl, t = '?t=' + Date.now();
+  const [latest, history, recent] = await Promise.all([
+    getJson(base + 'latest.json' + t).catch(() => null),
+    getJson(base + 'history.json' + t).catch(() => getJson('seed/history.json').catch(() => null)),
+    getJson(base + 'recent.json' + t).catch(() => []),
+  ]);
+  S.latest = latest; S.history = history; S.recent = recent || [];
+  if (!S.latest && S.history) { // záložne posledný mesiac z histórie
+    const r = S.history.rows[S.history.rows.length - 1];
+    S.latest = { updated: null, fromHistory: r[0], quotes: { dow: { price: r[1] }, spx: { price: r[2] }, gold: { price: r[3] }, eurusd: { price: r[4] }, etf: {} }, ratios: { dow: r[1] / r[3], spx: r[2] / r[3] } };
+  }
+  const u = S.latest?.updated ? new Date(S.latest.updated) : null;
+  $('#upd').textContent = u ? 'dáta ' + u.toLocaleString('sk-SK', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) : (S.latest ? 'mesiac ' + S.latest.fromHistory : 'bez dát');
+  render();
+}
+
+// ---------- logika stratégie ----------
+function holdings() {
+  const h = { invested: 0, cash: 0, etf: 0, oz: 0, lastSwitch: null };
+  const tr = [...S.store.trades].sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id);
+  for (const t of tr) {
+    const q = +t.qty || 0, s = +t.sum || 0;
+    if (t.type === 'dep') { h.invested += s; h.cash += s; }
+    if (t.type === 'etf_buy') { h.etf += q; h.cash -= s; }
+    if (t.type === 'etf_sell') { h.etf -= q; h.cash += s; }
+    if (t.type === 'au_buy') { h.oz += q; h.cash -= s; }
+    if (t.type === 'au_sell') { h.oz -= q; h.cash += s; }
+    if (t.sw) h.lastSwitch = { tag: t.sw, date: t.date };
+  }
+  return h;
+}
+
+function advice(k, r, h) {
+  const L = S.cfg.indices[k].levels, tag = h.lastSwitch?.tag || '';
+  const hasGold = h.oz > 0 || S.store.trades.length === 0;
+  const hasStock = h.etf > 0 || S.store.trades.length === 0;
+  if (r > L.H2 && tag !== 'H2' && hasStock) return { alert: true, lvl: 'H2', what: 'Predaj zvyšok akcií a kúp zlato', why: `Ratio ${nf(r)} je nad H2 (${nf(L.H2)}).` };
+  if (r > L.H1 && !['H1', 'H2'].includes(tag) && hasStock) return { alert: true, lvl: 'H1', what: 'Predaj 50 % akcií a kúp zlato', why: `Ratio ${nf(r)} je nad H1 (${nf(L.H1)}).` };
+  if (r <= L.L2 && tag !== 'L2' && hasGold) return { alert: true, lvl: 'L2', what: 'Predaj zvyšok zlata a kúp akcie', why: `Ratio ${nf(r)} je na L2 (${nf(L.L2)}) alebo nižšie.` };
+  if (r <= L.L1 && !['L1', 'L2'].includes(tag) && hasGold) return { alert: true, lvl: 'L1', what: 'Predaj 50 % zlata a kúp akcie', why: `Ratio ${nf(r)} je na L1 (${nf(L.L1)}) alebo nižšie.` };
+  // nič na presun: najbližšie sledované hladiny podľa fázy
+  const watch = [];
+  if (['', 'L2'].includes(tag)) watch.push(['H1', L.H1]);
+  if (tag === 'H1') watch.push(['H2', L.H2], ['L1', L.L1]);
+  if (tag === 'H2') watch.push(['L1', L.L1]);
+  if (tag === 'L1') watch.push(['L2', L.L2], ['H1', L.H1]);
+  const txt = watch.map(([n, v]) => `${n} ${nf(v)} (${v > r ? '+' : ''}${nf((v / r - 1) * 100, 1)} %)`).join(' · ');
+  return { alert: false, what: 'Žiadny presun', why: 'Najbližšie hladiny: ' + txt };
+}
+
+function phaseText(h, k) {
+  const L = S.cfg.indices[k].levels, s = h.lastSwitch;
+  const since = s ? ` (od ${new Date(s.date).toLocaleDateString('sk-SK')})` : '';
+  switch (s?.tag) {
+    case 'H1': return { cls: 'p-gold', name: 'Polovica v zlate' + since, next: `Ďalej H2 ${nf(L.H2)}: zvyšok akcií do zlata, alebo L1 ${nf(L.L1)}: polovica zlata späť do akcií.` };
+    case 'H2': return { cls: 'p-gold', name: 'Všetko v zlate' + since, next: `Čaká sa na pokles ratio na L1 ${nf(L.L1)}.` };
+    case 'L1': return { cls: 'p-stock', name: 'Polovica späť v akciách' + since, next: `Ďalej L2 ${nf(L.L2)}: zvyšok zlata do akcií, alebo H1 ${nf(L.H1)}.` };
+    default: return { cls: 'p-stock', name: 'Všetko v akciách' + since, next: `Čaká sa na rast ratio nad H1 ${nf(L.H1)}.` };
+  }
+}
+
+function value(h) {
+  const q = S.latest?.quotes || {}, f = S.cfg.goldSellFactor || 0.984;
+  const fx = q.eurusd?.price || 1.07, gUsd = q.gold?.price;
+  const etfPx = q.etf?.[S.idx]?.price ?? null;
+  const etfV = etfPx != null ? h.etf * etfPx : null;
+  const auSpot = gUsd ? h.oz * gUsd / fx : null;
+  const auSell = auSpot != null ? auSpot * f : null;
+  const total = (etfV ?? 0) + (auSell ?? 0) + h.cash;
+  return { etfPx, etfV, auSpot, auSell, total, fx };
+}
+
+// ---------- prehľad ----------
+function scaleHtml(r, L) {
+  const lo = Math.min(L.L2 * 0.85, r * 0.95), hi = Math.max(L.H2 * 1.12, r * 1.05);
+  const pos = v => ((Math.log(v) - Math.log(lo)) / (Math.log(hi) - Math.log(lo)) * 100).toFixed(2) + '%';
+  const shift = { L2: '-80%', L1: '-20%', M: '-50%', H1: '-80%', H2: '-20%' };
+  const ticks = ['L2', 'L1', 'M', 'H1', 'H2'].map(n => `<div class="tick" style="left:${pos(L[n])}"><b>${n}</b><span style="transform:translateX(${shift[n]})">${nf(L[n], L[n] < 5 ? 2 : 0)}</span></div>`).join('');
+  return `<div class="scale"><div class="bar"></div>${ticks}<div class="now" style="left:${pos(r)}" title="${nf(r)}"></div></div>`;
+}
+
+function renderHome() {
+  const el = $('#v-home');
+  if (!S.latest) { el.innerHTML = '<div class="card">Zatiaľ nie sú dostupné dáta. Skús obnoviť o chvíľu.</div>'; return; }
+  const k = S.idx, other = k === 'spx' ? 'dow' : 'spx';
+  const ix = S.cfg.indices[k], L = ix.levels, r = S.latest.ratios[k];
+  const h = holdings(), a = advice(k, r, h), ph = phaseText(h, k), v = value(h);
+  const contrib = r <= L.M ? '<span class="pill p-stock">do akcií (ETF)</span>' : '<span class="pill p-gold">na sporenie 1 oz zlata</span>';
+  const ro = S.latest.ratios[other], Lo = S.cfg.indices[other].levels;
+  const q = S.latest.quotes;
+  const stale = S.latest.updated && (Date.now() - Date.parse(S.latest.updated) > 3 * 3600e3) && [1, 2, 3, 4, 5].includes(new Date().getDay());
+  el.innerHTML = `
+  ${stale ? '<div class="card p-warn small">Dáta sú staršie ako 3 hodiny. Kontrola na GitHube možno neprebehla.</div>' : ''}
+  <div class="card">
+    <h2>${esc(ix.name)} ÷ zlato</h2>
+    <div class="row"><span class="big">${nf(r)}</span><span class="muted">unce zlata za 1 bod indexu</span></div>
+    ${scaleHtml(r, L)}
+    <div class="small muted">${esc(ix.name)} ${nf(q[k]?.price, 0)} · zlato ${nf(q.gold?.price, 0)} $/oz${q.gold?.src?.includes('GC=F') ? ' (futures)' : ''}</div>
+  </div>
+  <div class="card rec ${a.alert ? 'alert' : ''}">
+    <h2>Odporúčanie teraz</h2>
+    <div class="what">${a.what}</div>
+    <div class="small">${a.why}</div>
+    ${a.alert ? '<div class="small muted" style="margin-top:6px">Po vykonaní obchodu ho zapíš v Portfóliu s označením presunu ' + a.lvl + ', aby sa fáza cyklu posunula.</div>' : ''}
+  </div>
+  <div class="card">
+    <h2>Fáza cyklu</h2>
+    <div><span class="pill ${ph.cls}">${ph.name}</span></div>
+    <div class="small" style="margin-top:6px">${ph.next}</div>
+  </div>
+  <div class="card">
+    <h2>Mesačný vklad</h2>
+    <div>Pri dnešnom ratio ide vklad ${contrib}</div>
+    <div class="small muted" style="margin-top:4px">Rozhoduje stav v prvý obchodný deň mesiaca (hranica M = ${nf(L.M)}).</div>
+  </div>
+  <div class="card">
+    <h2>Portfólio</h2>
+    <table>
+      <tr><td>ETF ${esc(ix.etf.ticker)}</td><td class="num">${nf(h.etf, 2)} ks</td><td class="num">${v.etfV != null ? eur(v.etfV) : '—'}</td></tr>
+      <tr><td>Zlato</td><td class="num">${nf(h.oz, 2)} oz</td><td class="num">${eur(v.auSell)}</td></tr>
+      <tr><td>Hotovosť (sporenie)</td><td></td><td class="num">${eur(h.cash)}</td></tr>
+      <tr><th>Hodnota spolu</th><td></td><th class="num">${eur(v.total)}</th></tr>
+      <tr><td>Vložené spolu</td><td></td><td class="num">${eur(h.invested)}</td></tr>
+      <tr><td>Zisk</td><td class="num">${h.invested ? nf((v.total / h.invested - 1) * 100, 1) + ' %' : '—'}</td><td class="num">${h.invested ? eur(v.total - h.invested) : '—'}</td></tr>
+    </table>
+    <div class="small muted" style="margin-top:6px">Zlato je ocenené výkupnou cenou (spot × ${nf(S.cfg.goldSellFactor, 3)}).</div>
+  </div>
+  <div class="card small">
+    <h2>${esc(S.cfg.indices[other].name)} ÷ zlato</h2>
+    <div class="row"><b style="font-size:22px">${nf(ro)}</b><span class="muted">${ro > Lo.H2 ? 'nad H2' : ro > Lo.H1 ? 'nad H1' : ro <= Lo.L2 ? 'na/pod L2' : ro <= Lo.L1 ? 'na/pod L1' : 'medzi L1 a H1'} · L1 ${nf(Lo.L1, 0)} · M ${nf(Lo.M, 0)} · H1 ${nf(Lo.H1, 0)}</span></div>
+  </div>`;
+}
+
+// ---------- graf ----------
+function series(k, range) {
+  if (range === 'recent') return (S.recent || []).map(([t, spx, dow, g]) => [t, (k === 'spx' ? spx : dow) / g]);
+  const rows = S.history?.rows || [];
+  const ci = k === 'spx' ? 2 : 1;
+  let pts = rows.map(r => [Date.UTC(+r[0].slice(0, 4), +r[0].slice(5, 7) - 1, 15), r[ci] / r[3]]);
+  const cut = { all: 0, y10: 10, y2: 2 }[range];
+  if (cut) { const from = Date.now() - cut * 365.25 * 86400e3; pts = pts.filter(p => p[0] >= from); }
+  if (S.latest?.updated && range !== 'all') pts.push([Date.parse(S.latest.updated), S.latest.ratios[k]]);
+  return pts;
+}
+
+function niceTicks(lo, hi) {
+  const f = hi / lo;
+  const steps = f > 15 ? [1, 2, 5] : f > 3 ? [1, 1.5, 2, 3, 5, 7] : [1, 1.2, 1.4, 1.6, 1.8, 2, 2.2, 2.5, 3, 3.5, 4, 5, 6, 7, 8, 9];
+  let out = [];
+  for (let e = Math.floor(Math.log10(lo)) - 1; e <= Math.ceil(Math.log10(hi)); e++) for (const s of steps) { const v = +(s * 10 ** e).toPrecision(3); if (v >= lo && v <= hi) out.push(v); }
+  while (out.length > 7) out = out.filter((_, i) => i % 2 === 0);
+  return out;
+}
+
+function renderChart() {
+  const segI = $('#segIdx'), segR = $('#segRange');
+  segI.innerHTML = Object.entries(S.cfg.indices).map(([k, v]) => `<button data-i="${k}" class="${k === (S.cidx || S.idx) ? 'on' : ''}">${esc(v.name)}</button>`).join('');
+  segR.innerHTML = [['all', 'Od 1975'], ['y10', '10 rokov'], ['y2', '2 roky'], ['recent', '45 dní']].map(([k, n]) => `<button data-r="${k}" class="${k === S.range ? 'on' : ''}">${n}</button>`).join('');
+  const k = S.cidx || S.idx, L = S.cfg.indices[k].levels, pts = series(k, S.range).filter(p => p[1] > 0);
+  const box = $('#chart');
+  [...box.querySelectorAll('svg,p')].forEach(n => n.remove());
+  if (pts.length < 2) { box.insertAdjacentHTML('beforeend', '<p class="muted small">Pre toto obdobie zatiaľ nie je dosť bodov. Krátkodobé dáta pribúdajú každých 30 minút.</p>'); return; }
+  const W = Math.max(320, Math.round(box.clientWidth || 360)), H = Math.round(W * 0.78), ml = 40, mr = 8, mt = 12, mb = 26;
+  const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs);
+  const lv = Object.values(L);
+  const yLo = Math.min(...ys, ...(S.range === 'all' ? [] : [L.L1])) * 0.93, yHi = Math.max(...ys, ...(S.range === 'all' ? [] : [L.H1])) * 1.07;
+  const X = t => ml + (t - x0) / ((x1 - x0) || 1) * (W - ml - mr);
+  const Y = v => mt + (Math.log(yHi) - Math.log(v)) / (Math.log(yHi) - Math.log(yLo)) * (H - mt - mb);
+  let g = '';
+  for (const v of niceTicks(yLo, yHi)) g += `<line x1="${ml}" x2="${W - mr}" y1="${Y(v)}" y2="${Y(v)}" stroke="#eceee9"/><text x="${ml - 6}" y="${Y(v) + 4}" font-size="12" text-anchor="end" fill="#66706a">${nf(v, v < 10 ? (v < 1 ? 2 : 1) : 0)}</text>`;
+  const span = (x1 - x0) / 86400e3;
+  if (span > 60) {
+    const y0 = new Date(x0).getUTCFullYear(), y1 = new Date(x1).getUTCFullYear(), step = [1, 2, 5, 10].find(s => (y1 - y0) / s <= 7) || 10;
+    for (let y = Math.ceil(y0 / step) * step; y <= y1; y += step) { const t = Date.UTC(y, 0, 1); if (t >= x0) g += `<text x="${X(t)}" y="${H - 8}" font-size="12" text-anchor="middle" fill="#66706a">${y}</text><line x1="${X(t)}" x2="${X(t)}" y1="${H - mb}" y2="${H - mb + 4}" stroke="#9aa39d"/>`; }
+  } else {
+    const d = 86400e3, step = Math.max(1, Math.ceil(span / 5));
+    for (let t = Math.ceil(x0 / d) * d; t <= x1; t += step * d) g += `<text x="${X(t)}" y="${H - 8}" font-size="12" text-anchor="middle" fill="#66706a">${new Date(t).toLocaleDateString('sk-SK', { day: 'numeric', month: 'numeric' })}</text>`;
+  }
+  const colors = { H2: '#b42318', H1: '#b7791f', M: '#66706a', L1: '#0f766e', L2: '#14532d' };
+  let lastLab = -99;
+  for (const n of ['H2', 'H1', 'M', 'L1', 'L2']) { const v = L[n]; if (!(v > yLo && v < yHi)) continue;
+    g += `<line x1="${ml}" x2="${W - mr}" y1="${Y(v)}" y2="${Y(v)}" stroke="${colors[n]}" stroke-dasharray="5 4" stroke-width="1.3"/>`;
+    if (Y(v) - lastLab >= 14) { g += `<text x="${ml + 4}" y="${Y(v) - 3}" font-size="11" fill="${colors[n]}" stroke="#fff" stroke-width="3" paint-order="stroke">${n} ${nf(v, v < 10 ? 2 : 0)}</text>`; lastLab = Y(v); } }
+  const d = pts.map((p, i) => (i ? 'L' : 'M') + X(p[0]).toFixed(1) + ' ' + Y(p[1]).toFixed(1)).join('');
+  const last = pts[pts.length - 1];
+  g += `<path d="${d}" fill="none" stroke="#1c1f1d" stroke-width="1.6"/><circle cx="${X(last[0])}" cy="${Y(last[1])}" r="4.5" fill="#14532d"/><circle id="hov" r="4" fill="#fff" stroke="#1c1f1d" stroke-width="1.5" cx="-10" cy="-10"/>`;
+  box.insertAdjacentHTML('beforeend', `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Graf ratio">${g}</svg>`);
+  $('#legend').innerHTML = ['H2', 'H1', 'M', 'L1', 'L2'].map(n => `<span><i style="border-color:${colors[n]}"></i>${n} ${nf(L[n], L[n] < 10 ? 2 : 0)}</span>`).join('') + `<span>log. os · teraz ${nf(last[1])}</span>`;
+  const svg = box.querySelector('svg'), tip = $('#tip'), hov = svg.querySelector('#hov');
+  const move = e => {
+    const rc = svg.getBoundingClientRect(), sx = (e.clientX - rc.left) / rc.width * W;
+    let best = 0; for (let i = 1; i < pts.length; i++) if (Math.abs(X(pts[i][0]) - sx) < Math.abs(X(pts[best][0]) - sx)) best = i;
+    const p = pts[best]; hov.setAttribute('cx', X(p[0])); hov.setAttribute('cy', Y(p[1]));
+    const dt = new Date(p[0]);
+    tip.textContent = (S.range === 'recent' ? dt.toLocaleString('sk-SK', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) : dt.toLocaleDateString('sk-SK', { month: 'numeric', year: 'numeric' })) + ': ' + nf(p[1]);
+    tip.style.display = 'block';
+    const px = X(p[0]) / W * rc.width, py = Y(p[1]) / H * rc.height;
+    tip.style.left = Math.min(Math.max(px - tip.offsetWidth / 2, 0), rc.width - tip.offsetWidth) + 'px';
+    tip.style.top = Math.max(py - 34, 0) + 'px';
+  };
+  svg.addEventListener('pointermove', move); svg.addEventListener('pointerdown', move);
+  svg.addEventListener('pointerleave', () => { tip.style.display = 'none'; hov.setAttribute('cx', -10); });
+}
+
+// ---------- portfólio ----------
+function renderPort() {
+  const h = holdings(), v = value(h), ix = S.cfg.indices[S.idx];
+  const today = new Date().toISOString().slice(0, 10);
+  const tr = [...S.store.trades].sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id);
+  $('#v-port').innerHTML = `
+  <div class="card">
+    <h2>Súhrn</h2>
+    <table>
+      <tr><td>Vložené spolu</td><td class="num">${eur(h.invested)}</td></tr>
+      <tr><td>ETF ${esc(ix.etf.ticker)} · ${nf(h.etf, 2)} ks × ${v.etfPx != null ? nf(v.etfPx) + ' €' : '—'}</td><td class="num">${v.etfV != null ? eur(v.etfV) : '—'}</td></tr>
+      <tr><td>Zlato · ${nf(h.oz, 2)} oz (spot ${eur(v.auSpot)})</td><td class="num">${eur(v.auSell)}</td></tr>
+      <tr><td>Hotovosť</td><td class="num">${eur(h.cash)}</td></tr>
+      <tr><th>Hodnota portfólia</th><th class="num">${eur(v.total)}</th></tr>
+    </table>
+  </div>
+  <div class="card">
+    <h2>Zapísať obchod</h2>
+    <form class="grid" id="f">
+      <label>Dátum<input type="date" name="date" value="${today}" required></label>
+      <label>Typ<select name="type">${Object.entries(TYPES).map(([k, n]) => `<option value="${k}">${n}</option>`).join('')}</select></label>
+      <label>Množstvo (ks / oz)<input name="qty" inputmode="decimal" placeholder="napr. 1"></label>
+      <label>Suma v € (s poplatkami)<input name="sum" inputmode="decimal" required placeholder="napr. 500"></label>
+      <label class="full">Presun podľa hladiny<select name="sw">${Object.entries(SWITCH).map(([k, n]) => `<option value="${k}">${n}</option>`).join('')}</select></label>
+      <div class="full small muted">Pri presune zapíš predaj aj nákup a pri jednom z nich vyber hladinu. Podľa posledného presunu sa určuje fáza cyklu.</div>
+      <button class="btn full">Pridať</button>
+    </form>
+  </div>
+  <div class="card">
+    <h2>História obchodov</h2>
+    ${tr.length ? `<table>${tr.map(t => `<tr><td>${new Date(t.date).toLocaleDateString('sk-SK')}<br><span class="small muted">${TYPES[t.type]}${t.sw ? ' · ' + t.sw : ''}</span></td><td class="num">${t.qty ? nf(t.qty, 2) : ''}</td><td class="num">${eur(+t.sum, 2)}</td><td><button class="del" data-del="${t.id}" aria-label="Zmazať">×</button></td></tr>`).join('')}</table>` : '<div class="small muted">Zatiaľ žiadne obchody.</div>'}
+  </div>
+  <div class="card">
+    <h2>Nastavenia</h2>
+    <form class="grid" id="fs">
+      <label class="full">Hlavný index stratégie<select name="primary">${Object.entries(S.cfg.indices).map(([k, x]) => `<option value="${k}" ${k === S.idx ? 'selected' : ''}>${esc(x.name)} (ETF ${esc(x.etf.ticker)})</option>`).join('')}</select></label>
+    </form>
+    <div class="row" style="margin-top:10px">
+      <button class="btn ghost" id="exp">Záloha (export)</button>
+      <label class="btn ghost" style="cursor:pointer">Obnoviť zo zálohy<input type="file" id="imp" accept="application/json" hidden></label>
+    </div>
+    <div class="small muted" style="margin-top:8px">Obchody sa ukladajú len v tomto telefóne. Hladiny sa menia v súbore config.json v repozitári.</div>
+  </div>`;
+  $('#f').onsubmit = e => {
+    e.preventDefault(); const f = new FormData(e.target);
+    const num = s => parseFloat(String(s).replace(/\s/g, '').replace(',', '.'));
+    const t = { id: Date.now(), date: f.get('date'), type: f.get('type'), qty: num(f.get('qty')) || 0, sum: num(f.get('sum')), sw: f.get('sw') };
+    if (!(t.sum >= 0)) { alert('Zadaj sumu v €.'); return; }
+    if (t.type !== 'dep' && !(t.qty > 0)) { alert('Zadaj množstvo (ks alebo oz).'); return; }
+    S.store.trades.push(t); save(); render();
+  };
+  $('#v-port').querySelectorAll('[data-del]').forEach(b => b.onclick = () => { if (confirm('Zmazať tento záznam?')) { S.store.trades = S.store.trades.filter(t => t.id != b.dataset.del); save(); render(); } });
+  $('#fs').onchange = e => { S.store.primary = S.idx = e.target.value; save(); render(); };
+  $('#exp').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(S.store, null, 1)], { type: 'application/json' })); a.download = 'ratio-signal-zaloha-' + today + '.json'; a.click(); };
+  $('#imp').onchange = async e => { try { const d = JSON.parse(await e.target.files[0].text()); if (!Array.isArray(d.trades)) throw 0; if (confirm('Nahradiť aktuálne obchody zálohou?')) { S.store = d; save(); S.idx = d.primary || S.idx; render(); } } catch { alert('Súbor nie je platná záloha.'); } };
+}
+
+function render() {
+  if (!S.cfg) return;
+  if (S.view === 'home') renderHome();
+  if (S.view === 'chart') renderChart();
+  if (S.view === 'port') renderPort();
+}
+
+document.querySelectorAll('nav.tabs button').forEach(b => b.onclick = () => {
+  S.view = b.dataset.v;
+  document.querySelectorAll('nav.tabs button').forEach(x => x.classList.toggle('on', x === b));
+  ['home', 'chart', 'port'].forEach(v => $('#v-' + v).classList.toggle('hidden', v !== S.view));
+  render(); scrollTo(0, 0);
+});
+$('#segIdx').onclick = e => { const k = e.target.dataset.i; if (k) { S.cidx = k; renderChart(); } };
+$('#segRange').onclick = e => { const k = e.target.dataset.r; if (k) { S.range = k; renderChart(); } };
+$('#refresh').onclick = load;
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') load(); });
+setInterval(() => { if (document.visibilityState === 'visible') load(); }, 30 * 60e3);
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+load();
+</script>
+</body>
+</html>

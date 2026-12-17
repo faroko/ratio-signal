@@ -1,0 +1,57 @@
+name: Kontrola ratio
+
+on:
+  schedule:
+    - cron: '7,37 * * * *'   # každých 30 minút
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ratio-update
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Načítaj posledné dáta z vetvy data
+        run: |
+          mkdir -p datadir
+          if git fetch --depth=1 origin data; then
+            git archive origin/data | tar -x -C datadir
+          fi
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Stiahni ceny, vyhodnoť hladiny, pošli notifikáciu
+        run: node scripts/update.mjs
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          STOOQ_APIKEY: ${{ secrets.STOOQ_APIKEY }}
+
+      - name: Ulož dáta do vetvy data
+        run: |
+          cd out
+          git init -q -b data
+          git config user.name "ratio-signal bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add -A
+          git commit -qm "data $(date -u +%FT%TZ)"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" data
+
+      - name: Raz mesačne ulož históriu aj do main (udrží plánovanie aktívne)
+        if: hashFiles('out/.monthly') != ''
+        run: |
+          cp out/history.json seed/history.json
+          git config user.name "ratio-signal bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add seed/history.json
+          git commit -qm "mesačná história $(cat out/.monthly)" || exit 0
+          git push -q
