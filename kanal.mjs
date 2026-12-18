@@ -78,7 +78,8 @@ export function kanalNow(pre, rows, curR) {
 // Signál (fire) vznikne, keď potom RSI klesne pod 65 a ratio je stále nad H1. Hladina signálu sa určí v tej chvíli:
 // ratio nad H2 → H2, inak H1. Keď ratio klesne na H1 alebo pod, aktivácia aj signál sa zrušia. Dole zrkadlovo (L1, RSI 35).
 export function rsiTurn(prev, r, L, rsi, when) {
-  const t = { armH: false, armL: false, fireH: null, fireL: null, ...(prev || {}), newH: false, newL: false };
+  const t = { armH: false, armL: false, fireH: null, fireL: null, ...(prev || {}), newH: false, newL: false, newArmH: false, newArmL: false };
+  const wasH = t.armH, wasL = t.armL;
   if (r > L.H1) {
     if (rsi >= KANAL.rsiHi) t.armH = true;
     else if (t.armH) { t.armH = false; t.fireH = { level: r > L.H2 ? 'H2' : 'H1', date: when, r, rsi }; t.newH = true; }
@@ -87,6 +88,8 @@ export function rsiTurn(prev, r, L, rsi, when) {
     if (rsi <= KANAL.rsiLo) t.armL = true;
     else if (t.armL) { t.armL = false; t.fireL = { level: r <= L.L2 ? 'L2' : 'L1', date: when, r, rsi }; t.newL = true; }
   } else { t.armL = false; t.fireL = null; }
+  // Nová aktivácia (poradie nehrá rolu: RSI môže byť 65+ skôr, než ratio prekročí H1, alebo naopak).
+  t.newArmH = t.armH && !wasH; t.newArmL = t.armL && !wasL;
   return t;
 }
 

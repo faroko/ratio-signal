@@ -178,13 +178,18 @@ export async function main() {
         const kn = K.kanalNow(readJson('seed/ratio_pre1975.json', null), rows, ratios.spx);
         const L = kn.levels, r = ratios.spx, tag = 'Kanál + RSI', rsiT = `RSI(15) ${fmt(kn.rsi, 1)}`;
         const guard = key => { const t = state.kanalNotified?.[key] || 0; if (now.getTime() - t < 72 * 3600e3) return false; state.kanalNotified = { ...state.kanalNotified, [key]: now.getTime() }; return true; };
+        const t = K.rsiTurn(state.kanalTurn, r, L, kn.rsi, now.toISOString().slice(0, 10));
+        // Aktivácia hladiny: ratio nad H1 a RSI 65+ (v ľubovoľnom poradí), dole ratio na/pod L1 a RSI 35 a menej.
+        if (t.newArmH && guard('arm-H')) await notify(`${tag}: aktivovaná hladina H`, `S&P 500/zlato ${fmt(r)} ${zone(r, L)} (kanál) a ${rsiT} je 65 alebo viac. Signál príde, keď RSI klesne pod 65 a ratio bude stále nad H1.`, ['bell'], 4);
+        if (t.newArmL && guard('arm-L')) await notify(`${tag}: aktivovaná hladina L`, `S&P 500/zlato ${fmt(r)} ${zone(r, L)} (kanál) a ${rsiT} je 35 alebo menej. Signál príde, keď RSI stúpne nad 35 a ratio bude stále na/pod L1.`, ['bell'], 4);
+        // Prekročenie hladiny bez aktivácie (RSI mimo pásma): len informácia s hodnotou RSI.
         for (const e of crossings(state.kanalLast?.r, r, L)) {
+          if ((e.level[0] === 'H' && t.newArmH) || (e.level[0] === 'L' && t.newArmL)) continue;
           if (guard('lv-' + e.level)) await notify(`${tag}: ${e.level}`, `S&P 500/zlato ${fmt(r)} je ${e.text.replace(/(H|L)(\d)/, '$1$2 kanála')}. ${rsiT} (${kn.rsi < K.KANAL.rsiLo ? 'pod 35' : kn.rsi < K.KANAL.rsiHi ? 'medzi 35 a 65' : 'nad 65'}).`, ['rotating_light'], 5);
         }
-        const t = K.rsiTurn(state.kanalTurn, r, L, kn.rsi, now.toISOString().slice(0, 10));
         if (t.newH) await notify(`${tag}: RSI pod 65, signál ${t.fireH.level}`, `${rsiT} kleslo pod 65 z hodnoty nad 65, kým je S&P 500/zlato ${fmt(r)} ${zone(r, L)} (kanál). Platí hladina ${t.fireH.level}.`, ['rotating_light'], 5);
         if (t.newL) await notify(`${tag}: RSI nad 35, signál ${t.fireL.level}`, `${rsiT} stúplo nad 35 z hodnoty pod 35, kým je S&P 500/zlato ${fmt(r)} ${zone(r, L)} (kanál). Platí hladina ${t.fireL.level}.`, ['rotating_light'], 5);
-        const { newH, newL, ...tSave } = t;
+        const { newH, newL, newArmH, newArmL, ...tSave } = t;
         state.kanalTurn = tSave; delete state.kanalRsiMsg;
         state.kanalLast = { r, rsi: kn.rsi };
         delete state.kanal; delete state.kanalMonth;
