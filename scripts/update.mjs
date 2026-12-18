@@ -163,7 +163,7 @@ export async function main() {
       try {
         const kn = K.kanalNow(readJson('seed/ratio_pre1975.json', null), rows, ratios.spx);
         let ph = state.kanal || K.START_PHASE;
-        const d = K.decide(ph, ratios.spx, kn.levels, kn.okH, kn.okL);
+        const d = K.decide(ph, ratios.spx, kn.levels, kn.okH, kn.okL, K.holdOf(ph));
         const today = now.toISOString().slice(0, 10), tag = 'Kanál + RSI';
         state.kanalNotified = state.kanalNotified || {};
         if (d.move) {
@@ -177,6 +177,11 @@ export async function main() {
           }
           ph = { ...ph, wait: { [d.waiting]: ph.wait?.[d.waiting] || today } };
         } else ph = { ...ph, wait: {} };
+        // Mesačný vklad (raz za mesiac): pri ratio ≤ M pribudnú akcie, inak zlato.
+        if (state.kanalMonth !== month && now.getUTCDay() >= 1 && now.getUTCDay() <= 5 && now.getUTCHours() >= 15) {
+          state.kanalMonth = month;
+          ph = { ...ph, hold: { ...K.holdOf(ph), ...(ratios.spx <= kn.levels.M ? { stock: true } : { gold: true }) } };
+        }
         state.kanal = ph;
         latest.kanal = { ...kn, phase: ph, waiting: d.waiting };
         fs.writeFileSync(`${OUT}/latest.json`, JSON.stringify(latest));

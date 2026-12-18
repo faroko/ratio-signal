@@ -214,9 +214,10 @@ function advice(k, r, h) {
   const L = S.cfg.indices[k].levels, tag = effTag(h);
   const hasGold = h.oz > 0 || h.n === 0;
   const hasStock = h.etf > 0 || h.n === 0;
-  if (r > L.H2 && tag !== 'H2' && hasStock) return { alert: true, lvl: 'H2', what: 'Predaj zvyšok akcií a kúp zlato', why: `Ratio ${nf(r)} je nad H2 (${nf(L.H2)}).` };
+  // H2/L2 predávajú všetko, čo držíš (aj ETF kúpené po H2 a mince nasporené po L2).
+  if (r > L.H2 && hasStock) return { alert: true, lvl: 'H2', what: 'Predaj zvyšok akcií a kúp zlato', why: `Ratio ${nf(r)} je nad H2 (${nf(L.H2)}).` };
   if (r > L.H1 && !['H1', 'H2'].includes(tag) && hasStock) return { alert: true, lvl: 'H1', what: 'Predaj 50 % akcií a kúp zlato', why: `Ratio ${nf(r)} je nad H1 (${nf(L.H1)}).` };
-  if (r <= L.L2 && tag !== 'L2' && hasGold) return { alert: true, lvl: 'L2', what: 'Predaj zvyšok zlata a kúp akcie', why: `Ratio ${nf(r)} je na L2 (${nf(L.L2)}) alebo nižšie.` };
+  if (r <= L.L2 && hasGold) return { alert: true, lvl: 'L2', what: 'Predaj zvyšok zlata a kúp akcie', why: `Ratio ${nf(r)} je na L2 (${nf(L.L2)}) alebo nižšie.` };
   if (r <= L.L1 && !['L1', 'L2'].includes(tag) && hasGold) return { alert: true, lvl: 'L1', what: 'Predaj 50 % zlata a kúp akcie', why: `Ratio ${nf(r)} je na L1 (${nf(L.L1)}) alebo nižšie.` };
   // nič na presun: najbližšie sledované hladiny podľa fázy
   const watch = [];
@@ -282,7 +283,7 @@ function kanalCalc() {
   const h = holdings(undefined, 'k'), tag = h.lastSwitch?.tag || (h.oz > 0 && h.etf <= 0 ? 'H2' : h.oz > 0 && h.etf > 0 ? 'MIX' : 'L2');
   const ph = { hf: { H1: ['H1', 'H2'].includes(tag), H2: tag === 'H2' }, lf: { L1: ['L1', 'L2'].includes(tag), L2: tag === 'L2' }, wait: {},
     last: h.lastSwitch ? { level: tag, date: h.lastSwitch.date } : null, mix: tag === 'MIX' };
-  const d = K.decide(ph, r, kn.levels, kn.okH, kn.okL);
+  const d = K.decide(ph, r, kn.levels, kn.okH, kn.okL, h.n ? { stock: h.etf > 0, gold: h.oz > 0 } : null);
   S.kn = { ...kn, phase: ph, move: d.move, waiting: d.waiting, robot: S.latest?.kanal?.phase };
 }
 

@@ -74,20 +74,24 @@ export function kanalNow(pre, rows, curR) {
 }
 
 // Rozhodnutie podľa fázy cyklu. ph = { hf:{H1,H2}, lf:{L1,L2}, wait:{} } (hf = použité horné hladiny v cykle).
+// hold = { stock, gold }: či ešte držíš akcie / zlato. H2 a L2 predávajú všetko, čo držíš, aj keď už v cykle boli
+// (napr. ETF kúpené mesačnými vkladmi po H2 alebo mince nasporené po L2). H1/L1 platia raz za cyklus.
 // Vráti { move: 'H1'|'H2'|'L1'|'L2'|null, waiting: hladina čakajúca na RSI alebo null }.
-export function decide(ph, r, L, okH, okL) {
+export function decide(ph, r, L, okH, okL, hold) {
   let move = null, waiting = null;
-  if (!ph.hf.H2 && r > L.H2) { if (okH) move = 'H2'; else waiting = 'H2'; }
+  const hs = hold ? hold.stock : !ph.hf.H2, hg = hold ? hold.gold : !ph.lf.L2;
+  if (hs && r > L.H2) { if (okH) move = 'H2'; else waiting = 'H2'; }
   else if (!ph.hf.H1 && r > L.H1) { if (okH) move = 'H1'; else waiting = 'H1'; }
   if (!move && !waiting) {
-    if (!ph.lf.L2 && r <= L.L2) { if (okL) move = 'L2'; else waiting = 'L2'; }
+    if (hg && r <= L.L2) { if (okL) move = 'L2'; else waiting = 'L2'; }
     else if (!ph.lf.L1 && r <= L.L1) { if (okL) move = 'L1'; else waiting = 'L1'; }
   }
   return { move, waiting };
 }
 
 export function applyMove(ph, move, when) {
-  const p = { hf: { ...ph.hf }, lf: { ...ph.lf }, wait: {}, last: { level: move, date: when } };
+  const p = { hf: { ...ph.hf }, lf: { ...ph.lf }, wait: {}, last: { level: move, date: when },
+    hold: { stock: move !== 'H2', gold: move !== 'L2' } };
   if (move === 'H2') { p.hf = { H1: true, H2: true }; p.lf = { L1: false, L2: false }; }
   if (move === 'H1') { p.hf.H1 = true; p.lf = { L1: false, L2: false }; }
   if (move === 'L2') { p.lf = { L1: true, L2: true }; p.hf = { H1: false, H2: false }; }
@@ -96,7 +100,10 @@ export function applyMove(ph, move, when) {
 }
 
 // Východisková fáza podľa backtestu: posledný presun bol L2 v apríli 2026 (všetko v akciách).
-export const START_PHASE = { hf: { H1: false, H2: false }, lf: { L1: true, L2: true }, wait: {}, last: { level: 'L2', date: '2026-04' } };
+export const START_PHASE = { hf: { H1: false, H2: false }, lf: { L1: true, L2: true }, wait: {}, last: { level: 'L2', date: '2026-04' }, hold: { stock: true, gold: false } };
+
+// Robot nevidí tvoje obchody, preto si držbu odhaduje: mesačný vklad pri ratio ≤ M kupuje ETF, inak sporí na zlato.
+export const holdOf = ph => ph.hold || { stock: !ph.hf.H2, gold: !ph.lf.L2 };
 
 export const MOVE_TEXT = {
   H1: 'predaj 50 % akcií a kúp zlato', H2: 'predaj zvyšok akcií a kúp zlato',
