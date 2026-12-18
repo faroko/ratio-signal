@@ -319,8 +319,8 @@ function kanalCard() {
   const kn = S.kn, L = kn.levels, r = S.latest.ratios.spx, K = S.K, ph = kanalPhase(kn.phase);
   const hk = holdings(undefined, 'k'), vk = value(hk), amt = kn.move && hk.n ? howMuch(kn.move, hk) : '';
   const tu = kn.turn || {};
-  const rsiTxt = `RSI(15) ${nf(kn.rsi, 1)}` + (tu.fireH ? ` · otočenie pod 65 ${new Date(tu.fireH.date).toLocaleDateString('sk-SK')}: signál ${tu.fireH.level}` : tu.armH ? ' · aktivovaná hladina H (ratio nad H1, RSI 65+): čaká sa na pokles RSI pod 65' : '')
-    + (tu.fireL ? ` · otočenie nad 35 ${new Date(tu.fireL.date).toLocaleDateString('sk-SK')}: signál ${tu.fireL.level}` : tu.armL ? ' · aktivovaná hladina L (ratio na/pod L1, RSI 35 a menej): čaká sa na rast RSI nad 35' : '');
+  const rsiTxt = `RSI(15) ${nf(kn.rsi, 1)}` + (tu.fireH ? ` · spustená hladina ${tu.fireH.level} (${new Date(tu.fireH.date).toLocaleDateString('sk-SK')}, RSI kleslo pod 65)` : tu.armH ? ' · aktivovaná hladina H (ratio nad H1, RSI 65+): čaká sa na pokles RSI pod 65' : '')
+    + (tu.fireL ? ` · spustená hladina ${tu.fireL.level} (${new Date(tu.fireL.date).toLocaleDateString('sk-SK')}, RSI stúplo nad 35)` : tu.armL ? ' · aktivovaná hladina L (ratio na/pod L1, RSI 35 a menej): čaká sa na rast RSI nad 35' : '');
   let what, why, alert = false;
   if (kn.move) { alert = true; what = K.MOVE_TEXT[kn.move].replace(/^./, c => c.toUpperCase()); why = `RSI sa otočilo (${kn.move[0] === 'H' ? 'z 65+ pod 65' : 'z 35 a menej nad 35'}), keď bolo ratio ${kn.move[0] === 'H' ? 'nad' : 'na alebo pod'} ${kn.move} kanála (${nf(L[kn.move])}). Teraz ${nf(r)}.`; }
   else if (kn.waiting) { what = `${kn.waiting} dosiahnutá, čakaj na RSI`; why = `Ratio ${nf(r)} je za hladinou ${kn.waiting} kanála (${nf(L[kn.waiting])}). Presun príde, až keď RSI ${kn.waiting[0] === 'H' ? 'bude 65 a viac a potom klesne pod 65' : 'bude 35 a menej a potom stúpne nad 35'}, kým je ratio stále za hladinou ${kn.waiting[1] === '2' ? kn.waiting[0] + '1' : kn.waiting}. Hladinu presunu určí ratio v chvíli otočenia.`; }
@@ -820,9 +820,9 @@ function renderStratKanal(el) {
     <h2>Rozhodovací strom (kanál + RSI)</h2>
     <ol class="tree">
       <li>Je ratio nad H1 ${f(L.H1)} a RSI 65 alebo viac?<span class="yes">Áno → hladina je aktivovaná, čakaj na pokles RSI pod 65.</span><span class="no">Nie → ak je RSI pod 65 už pri prekročení, nič sa nedeje.</span></li>
-      <li>Kleslo RSI pod 65 a ratio je stále nad H1?<span class="yes">Áno → ratio nad H2 ${f(L.H2)}: predaj všetky akcie ${et}, kúp zlato. Ratio medzi H1 a H2: predaj 50 % akcií (ak H1 v cykle ešte nebola).</span><span class="no">Ratio medzitým kleslo na H1 alebo pod → signál sa ruší, nič.</span></li>
+      <li>Kleslo RSI pod 65 a ratio je stále nad H1?<span class="yes">Áno → hladina je spustená: ratio nad H2 ${f(L.H2)}: predaj všetky akcie ${et}, kúp zlato. Ratio medzi H1 a H2: predaj 50 % akcií (ak H1 v cykle ešte nebola).</span><span class="no">Ratio medzitým kleslo na H1 alebo pod → signál sa ruší, nič.</span></li>
       <li>Je ratio ${f(L.L1)} a menej a RSI 35 alebo menej?<span class="yes">Áno → hladina je aktivovaná, čakaj na rast RSI nad 35.</span><span class="no">Nie → nič sa nedeje.</span></li>
-      <li>Stúplo RSI nad 35 a ratio je stále na/pod L1?<span class="yes">Áno → ratio na/pod L2 ${f(L.L2)}: predaj všetko zlato, kúp ${et}. Ratio medzi L2 a L1: predaj 50 % zlata (ak L1 v cykle ešte nebola).</span><span class="no">Nie → nič, iba mesačný vklad (≤ M ${f(L.M)} do ETF, inak sporiť na 1 oz).</span></li>
+      <li>Stúplo RSI nad 35 a ratio je stále na/pod L1?<span class="yes">Áno → hladina je spustená: ratio na/pod L2 ${f(L.L2)}: predaj všetko zlato, kúp ${et}. Ratio medzi L2 a L1: predaj 50 % zlata (ak L1 v cykle ešte nebola).</span><span class="no">Nie → nič, iba mesačný vklad (≤ M ${f(L.M)} do ETF, inak sporiť na 1 oz).</span></li>
     </ol>
   </div>
   <div class="card">
