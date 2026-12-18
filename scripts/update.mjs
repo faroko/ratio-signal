@@ -171,7 +171,8 @@ export async function main() {
     history.rows = rows;
 
     // Druhá stratégia: trendový kanál + RSI (iba S&P 500). Len signály, bez odporúčania:
-    // 1) ratio prekročí hladinu kanála smerom von, 2) RSI(15) klesne pod 65 alebo stúpne nad 35.
+    // 1) ratio prekročí hladinu kanála smerom von (s hodnotou RSI),
+    // 2) RSI(15) klesne pod 65, kým je ratio nad H1, alebo stúpne nad 35, kým je ratio na/pod L1 (obe podmienky naraz).
     if (cfg.kanal?.enabled !== false) {
       try {
         const kn = K.kanalNow(readJson('seed/ratio_pre1975.json', null), rows, ratios.spx);
@@ -181,11 +182,11 @@ export async function main() {
           if (guard('lv-' + e.level)) await notify(`${tag}: ${e.level}`, `S&P 500/zlato ${fmt(r)} je ${e.text.replace(/(H|L)(\d)/, '$1$2 kanála')}. ${rsiT} (${kn.rsi < K.KANAL.rsiLo ? 'pod 35' : kn.rsi < K.KANAL.rsiHi ? 'medzi 35 a 65' : 'nad 65'}).`, ['rotating_light'], 5);
         }
         const pr = state.kanalLast?.rsi, mk = month;
-        if (pr >= K.KANAL.rsiHi && kn.rsi < K.KANAL.rsiHi && state.kanalRsiMsg?.hi !== mk) {
+        if (pr >= K.KANAL.rsiHi && kn.rsi < K.KANAL.rsiHi && r > L.H1 && state.kanalRsiMsg?.hi !== mk) { // len keď je ratio práve nad H1
           state.kanalRsiMsg = { ...state.kanalRsiMsg, hi: mk };
           await notify(`${tag}: RSI pod 65`, `${rsiT} kleslo pod 65. S&P 500/zlato ${fmt(r)}, ${zone(r, L)} (kanál).`, ['bell'], 4);
         }
-        if (pr <= K.KANAL.rsiLo && kn.rsi > K.KANAL.rsiLo && state.kanalRsiMsg?.lo !== mk) {
+        if (pr <= K.KANAL.rsiLo && kn.rsi > K.KANAL.rsiLo && r <= L.L1 && state.kanalRsiMsg?.lo !== mk) { // len keď je ratio práve na/pod L1
           state.kanalRsiMsg = { ...state.kanalRsiMsg, lo: mk };
           await notify(`${tag}: RSI nad 35`, `${rsiT} stúplo nad 35. S&P 500/zlato ${fmt(r)}, ${zone(r, L)} (kanál).`, ['bell'], 4);
         }

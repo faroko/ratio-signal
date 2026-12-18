@@ -824,7 +824,7 @@ function renderStratKanal(el) {
   <div class="card">
     <h2>Ako to beží</h2>
     <ul class="rules">
-      <li>Robot na GitHube sleduje obe stratégie naraz a posiela len <b>signály bez odporúčania</b>: prekročenie hladiny kanála (s hodnotou RSI) a pokles RSI pod 65 alebo rast nad 35 (s tým, kde je ratio).</li>
+      <li>Robot na GitHube sleduje obe stratégie naraz a posiela len <b>signály bez odporúčania</b>: prekročenie hladiny kanála (s hodnotou RSI) a pokles RSI pod 65, kým je ratio nad H1, alebo rast RSI nad 35, kým je ratio na alebo pod L1. Signál teda príde, keď platí hladina aj RSI naraz.</li>
       <li>Čo urobiť, povie aplikácia podľa tvojej skutočnej držby pod stratégiou Kanál + RSI a podľa presunov, ktoré si zapísal.</li>
       <li>Každá hladina platí raz za cyklus, rovnako ako pri pevných hladinách.</li>
       <li>Backtest 1975–2026 (500 €/mes.): 14,1 % ročne, 6 presunov, najhoršie 19-ročné obdobie 7,2 % ročne.</li>
