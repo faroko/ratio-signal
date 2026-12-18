@@ -214,7 +214,9 @@ export async function main() {
 
     // Mesačná správa o vklade: prvý beh v novom mesiaci v pracovný deň po otvorení burzy v USA.
     const dow = now.getUTCDay();
-    if (state.monthMsg !== month && dow >= 1 && dow <= 5 && now.getUTCHours() >= 15) {
+    // Len v obchodný deň: posledná cena S&P musí byť z dnešného dňa (sviatok v USA, napr. 1. január, sa preskočí).
+    const tradedToday = q.spx.time && new Date(q.spx.time).toISOString().slice(0, 10) === now.toISOString().slice(0, 10);
+    if (state.monthMsg !== month && dow >= 1 && dow <= 5 && now.getUTCHours() >= 15 && tradedToday) {
       state.monthMsg = month;
       const lines = ['spx', 'dow'].map(k => {
         const L = cfg.indices[k].levels, r = ratios[k];
