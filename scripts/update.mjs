@@ -1,6 +1,7 @@
 // Ratio signál: stiahne aktuálne ceny, vypočíta ratio, pri prekročení hladiny pošle notifikáciu cez ntfy.
 // Spúšťa ho GitHub Actions každých 30 minút. Vstup: datadir/ (posledný stav z vetvy "data"), výstup: out/.
 import fs from 'node:fs';
+import * as K from '../kanal.mjs';
 
 const cfg = JSON.parse(fs.readFileSync('config.json', 'utf8'));
 let DATA, OUT, now;
@@ -157,6 +158,31 @@ export async function main() {
     if (rows.length && rows[rows.length - 1][0] === month) rows[rows.length - 1] = row; else rows.push(row);
     history.rows = rows;
 
+    // Druhá stratégia: trendový kanál + RSI (iba S&P 500). Vlastná fáza cyklu v state.kanal.
+    if (cfg.kanal?.enabled !== false) {
+      try {
+        const kn = K.kanalNow(readJson('seed/ratio_pre1975.json', null), rows, ratios.spx);
+        let ph = state.kanal || K.START_PHASE;
+        const d = K.decide(ph, ratios.spx, kn.levels, kn.okH, kn.okL);
+        const today = now.toISOString().slice(0, 10), tag = 'Kanál + RSI';
+        state.kanalNotified = state.kanalNotified || {};
+        if (d.move) {
+          ph = K.applyMove(ph, d.move, today);
+          await notify(`${tag}: presun ${d.move}`, `S&P 500/zlato ${fmt(ratios.spx)} je ${d.move[0] === 'H' ? 'nad' : 'na alebo pod'} ${d.move} kanála (${fmt(kn.levels[d.move])}), RSI(15) ${fmt(kn.rsi, 1)} presun potvrdzuje: ${K.MOVE_TEXT[d.move]}.`, ['rotating_light'], 5);
+        } else if (d.waiting) {
+          const lastT = state.kanalNotified[d.waiting] || 0;
+          if (!ph.wait?.[d.waiting] && now.getTime() - lastT > 72 * 3600e3) {
+            state.kanalNotified[d.waiting] = now.getTime();
+            await notify(`${tag}: ${d.waiting} dosiahnutá, čaká sa na RSI`, `S&P 500/zlato ${fmt(ratios.spx)} je za hladinou ${d.waiting} kanála (${fmt(kn.levels[d.waiting])}), ale RSI(15) ${fmt(kn.rsi, 1)} ešte presun nepustí (${d.waiting[0] === 'H' ? 'treba pod ' + K.KANAL.rsiHi : 'treba nad ' + K.KANAL.rsiLo}). Zatiaľ nič nerob.`, ['hourglass'], 4);
+          }
+          ph = { ...ph, wait: { [d.waiting]: ph.wait?.[d.waiting] || today } };
+        } else ph = { ...ph, wait: {} };
+        state.kanal = ph;
+        latest.kanal = { ...kn, phase: ph, waiting: d.waiting };
+        fs.writeFileSync(`${OUT}/latest.json`, JSON.stringify(latest));
+      } catch (e) { console.log('Kanál + RSI: chyba výpočtu', e); }
+    }
+
     // Denná história (graf 6 mesiacov / 2 roky a vývoj portfólia). Jeden riadok za pracovný deň, priebežne sa prepisuje.
     let daily = readJson(`${DATA}/daily.json`, null);
     if (!daily || !Array.isArray(daily.rows) || daily.rows.length < 100) {
@@ -181,6 +207,7 @@ export async function main() {
         const L = cfg.indices[k].levels, r = ratios[k];
         return `${cfg.indices[k].name}: ratio ${fmt(r)} → vklad ${r <= L.M ? 'do akcií (ETF)' : 'na sporenie 1 oz zlata'}`;
       });
+      if (latest.kanal) lines.push(`Kanál + RSI: M ${fmt(latest.kanal.levels.M)} → vklad ${ratios.spx <= latest.kanal.levels.M ? 'do akcií (ETF)' : 'na sporenie 1 oz zlata'}`);
       await notify('Mesačný vklad', lines.join('\n'), ['calendar'], 3);
       fs.writeFileSync(`${OUT}/.monthly`, month);
     }

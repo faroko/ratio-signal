@@ -17,6 +17,7 @@
       "etf": { "name": "iShares Dow Jones Industrial Average UCITS ETF (Acc)", "isin": "IE00B53L4350", "ticker": "SXRU", "symbol": "SXRU.DE" }
     }
   },
+  "kanal": { "enabled": true, "name": "Trendový kanál + RSI", "index": "spx" },
   "goldBuyFactor": 1.025,
   "goldSellFactor": 0.984
 }
