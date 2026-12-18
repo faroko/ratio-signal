@@ -178,11 +178,18 @@ async function load() {
 
 // ---------- logika stratégie ----------
 // Držba k dátumu (until = čas v ms, bez neho všetky obchody). etfCost/auCost = nákupná cena držaných kusov (priemerná cena).
-function holdings(until) {
-  const h = { invested: 0, cash: 0, etf: 0, oz: 0, etfCost: 0, auCost: 0, lastSwitch: null };
+// st = 'p' (pôvodná stratégia) / 'k' (kanál + RSI) / bez neho všetky obchody. Staré obchody bez označenia patria pôvodnej.
+const stOf = t => t.st || 'p';
+const ST = { p: 'Pôvodná', k: 'Kanál + RSI' };
+const dual = () => !!(S.cfg?.kanal && S.store.kanal);
+const mainSt = () => dual() ? 'p' : undefined; // pôvodná stratégia: pri vypnutom kanáli všetky obchody
+function holdings(until, st) {
+  const h = { invested: 0, cash: 0, etf: 0, oz: 0, etfCost: 0, auCost: 0, lastSwitch: null, n: 0 };
   const tr = [...S.store.trades].sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id);
   for (const t of tr) {
     if (until != null && dayT(t.date) > until) break;
+    if (st && stOf(t) !== st) continue;
+    h.n++;
     const q = +t.qty || 0, s = +t.sum || 0;
     if (t.type === 'dep') { h.invested += s; h.cash += s; }
     if (t.type === 'etf_buy') { h.etf += q; h.etfCost += s; h.cash -= s; }
@@ -205,8 +212,8 @@ function effTag(h) {
 
 function advice(k, r, h) {
   const L = S.cfg.indices[k].levels, tag = effTag(h);
-  const hasGold = h.oz > 0 || S.store.trades.length === 0;
-  const hasStock = h.etf > 0 || S.store.trades.length === 0;
+  const hasGold = h.oz > 0 || h.n === 0;
+  const hasStock = h.etf > 0 || h.n === 0;
   if (r > L.H2 && tag !== 'H2' && hasStock) return { alert: true, lvl: 'H2', what: 'Predaj zvyšok akcií a kúp zlato', why: `Ratio ${nf(r)} je nad H2 (${nf(L.H2)}).` };
   if (r > L.H1 && !['H1', 'H2'].includes(tag) && hasStock) return { alert: true, lvl: 'H1', what: 'Predaj 50 % akcií a kúp zlato', why: `Ratio ${nf(r)} je nad H1 (${nf(L.H1)}).` };
   if (r <= L.L2 && tag !== 'L2' && hasGold) return { alert: true, lvl: 'L2', what: 'Predaj zvyšok zlata a kúp akcie', why: `Ratio ${nf(r)} je na L2 (${nf(L.L2)}) alebo nižšie.` };
@@ -226,6 +233,21 @@ function advice(k, r, h) {
     ? `Si v zlate, preto ťa čaká až signál <b>${d('L1')}</b>. Hladiny H1 a H2 sa ťa teraz netýkajú, nemáš akcie na predaj.`
     : 'Najbližší signál na presun: <b>' + txt + '</b>';
   return { alert: false, what: 'Žiadny presun', why: why + `<div class="muted" style="margin-top:4px">Vzdialenosť hladín: ${['L2', 'L1', 'H1', 'H2'].map(d).join(' · ')}</div>` };
+}
+
+// Koľko presne predať pri presune (podľa držby danej stratégie). Mince po celých unciach, nadol.
+function howMuch(lvl, h) {
+  const v = value(h), q = S.latest?.quotes || {}, fx = v.fx, f = S.cfg.goldSellFactor || 0.984;
+  if (lvl === 'H1' || lvl === 'H2') {
+    const n = lvl === 'H2' ? h.etf : h.etf / 2;
+    if (!(n > 0)) return '';
+    const e = v.etfPx ? n * v.etfPx : null, coin = q.gold?.price ? q.gold.price / fx * (S.cfg.goldBuyFactor || 1.025) : null;
+    return `Predaj <b>${nf(n, 2)} ks ETF</b>${e ? ` (asi ${eur(e)})` : ''}${coin && e ? (Math.floor((e + h.cash) / coin) > 0 ? ` a kúp asi <b>${Math.floor((e + h.cash) / coin)} oz</b> zlata (minca okolo ${eur(coin)})` : `. Na celú 1 oz mincu (okolo ${eur(coin)}) to nestačí, peniaze nechaj ako hotovosť tejto stratégie a dokúp, keď nasporíš`) : ''}.`;
+  }
+  const n = lvl === 'L2' ? h.oz : Math.floor(h.oz / 2);
+  if (!(n > 0)) return '';
+  const e = q.gold?.price ? n * q.gold.price / fx * f : null;
+  return `Predaj <b>${nf(n, n % 1 ? 2 : 0)} oz zlata</b>${e ? ` (výkup asi ${eur(e)})` : ''}${e && v.etfPx ? ` a kúp asi <b>${nf(Math.floor((e + h.cash) / v.etfPx), 0)} ks ETF</b>` : ''}.`;
 }
 
 function phaseText(h, k) {
@@ -256,9 +278,12 @@ function value(h) {
 function kanalCalc() {
   const K = S.K, r = S.latest?.ratios?.spx;
   const kn = K.kanalNow(S.pre, S.history.rows, r);
-  const ph = S.latest?.kanal?.phase || K.START_PHASE;
+  // Fáza podľa tvojich zapísaných presunov v časti Kanál + RSI. Bez presunu: zlato bez akcií = H2, inak všetko v akciách.
+  const h = holdings(undefined, 'k'), tag = h.lastSwitch?.tag || (h.oz > 0 && h.etf <= 0 ? 'H2' : h.oz > 0 && h.etf > 0 ? 'MIX' : 'L2');
+  const ph = { hf: { H1: ['H1', 'H2'].includes(tag), H2: tag === 'H2' }, lf: { L1: ['L1', 'L2'].includes(tag), L2: tag === 'L2' }, wait: {},
+    last: h.lastSwitch ? { level: tag, date: h.lastSwitch.date } : null, mix: tag === 'MIX' };
   const d = K.decide(ph, r, kn.levels, kn.okH, kn.okL);
-  S.kn = { ...kn, phase: ph, move: d.move, waiting: d.waiting };
+  S.kn = { ...kn, phase: ph, move: d.move, waiting: d.waiting, robot: S.latest?.kanal?.phase };
 }
 
 // Mesačné body pre graf: ratio, hladiny kanála (prepočet každý január) a RSI.
@@ -280,6 +305,7 @@ function kanalSeries() {
 function kanalPhase(ph) {
   const l = ph.last, since = l ? ` (od ${l.date.length === 7 ? l.date.slice(5) + '/' + l.date.slice(0, 4) : new Date(l.date).toLocaleDateString('sk-SK')})` : '';
   const L = S.kn.levels, f = v => nf(v);
+  if (ph.mix) return { cls: 'p-gold', name: 'Zlato aj akcie', next: `Bez zapísaného presunu. Ďalej L1 ${f(L.L1)} alebo H1 ${f(L.H1)} (s potvrdením RSI).` };
   if (ph.hf.H2) return { cls: 'p-gold', name: 'Všetko v zlate' + since, next: `Čaká sa na pokles na L1 kanála ${f(L.L1)} pri RSI nad 35.` };
   if (ph.hf.H1) return { cls: 'p-gold', name: 'Polovica v zlate' + since, next: `Ďalej H2 ${f(L.H2)} alebo L1 ${f(L.L1)} (s potvrdením RSI).` };
   if (ph.lf.L2) return { cls: 'p-stock', name: 'Všetko v akciách' + since, next: `Čaká sa na rast nad H1 kanála ${f(L.H1)} pri RSI pod 65.` };
@@ -288,6 +314,7 @@ function kanalPhase(ph) {
 
 function kanalCard() {
   const kn = S.kn, L = kn.levels, r = S.latest.ratios.spx, K = S.K, ph = kanalPhase(kn.phase);
+  const hk = holdings(undefined, 'k'), vk = value(hk), amt = kn.move && hk.n ? howMuch(kn.move, hk) : '';
   const rsiTxt = `RSI(15) ${nf(kn.rsi, 1)}: ${kn.okH && kn.okL ? 'presun hore aj dole by bol povolený' : !kn.okH ? 'presun do zlata (H) zatiaľ blokuje, je nad 65' : 'presun do akcií (L) zatiaľ blokuje, je pod 35'}`;
   let what, why, alert = false;
   if (kn.move) { alert = true; what = K.MOVE_TEXT[kn.move].replace(/^./, c => c.toUpperCase()); why = `Ratio ${nf(r)} je ${kn.move[0] === 'H' ? 'nad' : 'na alebo pod'} ${kn.move} kanála (${nf(L[kn.move])}) a RSI presun potvrdzuje.`; }
@@ -304,9 +331,21 @@ function kanalCard() {
     <h2>Odporúčanie (kanál + RSI)</h2>
     <div class="what">${what}</div>
     <div class="small">${why}</div>
+    ${amt ? `<div class="small" style="margin-top:6px">Z časti Kanál + RSI: ${amt}</div>` : ''}
+    ${kn.move ? `<div class="small muted" style="margin-top:4px">Po obchode ho zapíš v Portfóliu so stratégiou Kanál + RSI a presunom ${kn.move}.</div>` : ''}
     <div class="small" style="margin-top:6px"><span class="pill ${ph.cls}">${ph.name}</span></div>
     <div class="small muted" style="margin-top:4px">${ph.next}</div>
-    <div class="small muted" style="margin-top:4px">Mesačný vklad podľa kanála: ${r <= L.M ? 'do akcií (ETF)' : 'na sporenie 1 oz zlata'} (M ${nf(L.M)}). Fázu tejto stratégie sleduje robot sám, nezávisle od obchodov v Portfóliu.</div>
+    <div class="small muted" style="margin-top:4px">Mesačný vklad podľa kanála: ${r <= L.M ? 'do akcií (ETF)' : 'na sporenie 1 oz zlata'} (M ${nf(L.M)}). Fáza sa určuje z presunov, ktoré zapíšeš v Portfóliu pod stratégiou Kanál + RSI.</div>
+  </div>
+  <div class="card">
+    <h2>Portfólio (kanál + RSI)</h2>
+    <table>
+      <tr><td>ETF ${esc(S.cfg.indices.spx.etf.ticker)}</td><td class="num">${nf(hk.etf, 2)} ks</td><td class="num">${vk.etfV != null ? eur(vk.etfV) : '—'}</td></tr>
+      <tr><td>Zlato</td><td class="num">${nf(hk.oz, 2)} oz</td><td class="num">${eur(vk.auSell)}</td></tr>
+      <tr><td>Hotovosť (sporenie)</td><td></td><td class="num">${eur(hk.cash)}</td></tr>
+      <tr><th>Hodnota spolu</th><td></td><th class="num">${eur(vk.total)}</th></tr>
+      <tr><td>Zisk</td><td class="num">${hk.invested ? nf((vk.total / hk.invested - 1) * 100, 1) + ' %' : '—'}</td><td class="num">${hk.invested ? eur(vk.total - hk.invested) : '—'}</td></tr>
+    </table>
   </div>`;
 }
 
@@ -324,7 +363,8 @@ function renderHome() {
   if (!S.latest) { el.innerHTML = '<div class="card">Zatiaľ nie sú dostupné dáta. Skús obnoviť o chvíľu.</div>'; return; }
   const k = S.idx, other = k === 'spx' ? 'dow' : 'spx';
   const ix = S.cfg.indices[k], L = ix.levels, r = S.latest.ratios[k];
-  const h = holdings(), a = advice(k, r, h), ph = phaseText(h, k), v = value(h);
+  const h = holdings(undefined, mainSt()), a = advice(k, r, h), ph = phaseText(h, k), v = value(h);
+  const amt = a.alert ? howMuch(a.lvl, h) : '';
   const contrib = r <= L.M ? '<span class="pill p-stock">do akcií (ETF)</span>' : '<span class="pill p-gold">na sporenie 1 oz zlata</span>';
   const ro = S.latest.ratios[other], Lo = S.cfg.indices[other].levels;
   const q = S.latest.quotes;
@@ -338,9 +378,10 @@ function renderHome() {
     <div class="small muted">${esc(ix.name)} ${nf(q[k]?.price, 0)} · zlato ${nf(q.gold?.price, 0)} $/oz${q.gold?.src?.includes('GC=F') ? ' (futures)' : ''}</div>
   </div>
   <div class="card rec ${a.alert ? 'alert' : ''}">
-    <h2>Odporúčanie teraz</h2>
+    <h2>Odporúčanie teraz${dual() ? ' (pôvodná)' : ''}</h2>
     <div class="what">${a.what}</div>
     <div class="small">${a.why}</div>
+    ${amt ? `<div class="small" style="margin-top:6px">${dual() ? 'Z časti pôvodnej stratégie: ' : ''}${amt}</div>` : ''}
     ${a.alert ? '<div class="small muted" style="margin-top:6px">Po vykonaní obchodu ho zapíš v Portfóliu s označením presunu ' + a.lvl + ', aby sa fáza cyklu posunula.</div>' : ''}
   </div>
   <div class="card">
@@ -355,7 +396,7 @@ function renderHome() {
   </div>
   ${S.kn ? kanalCard() : ''}
   <div class="card">
-    <h2>Portfólio</h2>
+    <h2>Portfólio${dual() ? ' (pôvodná)' : ''}</h2>
     <table>
       <tr><td>ETF ${esc(ix.etf.ticker)}</td><td class="num">${nf(h.etf, 2)} ks</td><td class="num">${v.etfV != null ? eur(v.etfV) : '—'}</td></tr>
       <tr><td>Zlato</td><td class="num">${nf(h.oz, 2)} oz</td><td class="num">${eur(v.auSell)}</td></tr>
@@ -528,8 +569,8 @@ function pricesAt(t) {
   return { gold, fx, etf };
 }
 
-function portSeries() {
-  const tr = [...S.store.trades].sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id);
+function portSeries(st) {
+  const tr = [...S.store.trades].filter(t => !st || stOf(t) === st).sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id);
   if (!tr.length) return null;
   const t0 = dayT(tr[0].date), now = Date.now();
   const ts = new Set(tr.map(t => dayT(t.date)));
@@ -539,7 +580,7 @@ function portSeries() {
   const f = S.cfg.goldSellFactor || 0.984, out = [];
   let lastEtf = null, lastAu = null;
   for (const t of times) {
-    const h = holdings(t), p = pricesAt(t);
+    const h = holdings(t, st), p = pricesAt(t);
     const day = tr.filter(x => dayT(x.date) === t);
     for (const x of tr) if (dayT(x.date) <= t && x.qty > 0) { if (x.type.startsWith('etf')) lastEtf = x.sum / x.qty; if (x.type.startsWith('au')) lastAu = x.sum / x.qty / ((x.type === 'au_buy' ? S.cfg.goldBuyFactor : f) || 1); }
     const etfPx = p.etf || lastEtf, auEur = p.gold && p.fx ? p.gold / p.fx : lastAu;
@@ -547,40 +588,57 @@ function portSeries() {
     out.push({ t, value: etfV + auV + h.cash, inv: h.invested, etfV, auV, cash: h.cash, h, trades: day });
   }
   // Teraz: aktuálne ceny.
-  const h = holdings(), v = value(h);
+  const h = holdings(undefined, st), v = value(h);
   out.push({ t: S.latest?.updated ? Date.parse(S.latest.updated) : now, value: v.total, inv: h.invested, etfV: v.etfV || 0, auV: v.auSell || 0, cash: h.cash, h, trades: [], now: true });
   return out;
 }
 
-function portChart(box, legend) {
-  const ps = portSeries();
+function portChart(box, legend, st) {
+  const ps = portSeries(st);
   if (!ps) { [...box.querySelectorAll('svg,p')].forEach(n => n.remove()); box.insertAdjacentHTML('beforeend', '<p class="muted small">Graf sa zobrazí po zapísaní prvého obchodu v Portfóliu.</p>'); legend.innerHTML = ''; return; }
   const ix = S.cfg.indices[S.idx], unit = t => t.qty > 0 ? ` · ${eur(t.sum / t.qty, 2)}/${t.type.startsWith('au') ? 'oz' : 'ks'}` : '';
   const val = ps.map(p => [p.t, p.value]), inv = ps.map(p => [p.t, p.inv]);
   const mcol = { dep: '#66706a', etf_buy: '#0f766e', etf_sell: '#0f766e', au_buy: '#b7791f', au_sell: '#b7791f' };
   const markers = ps.flatMap(p => p.trades.length ? [{ t: p.t, v: p.inv, color: mcol[p.trades[p.trades.length - 1].type] }] : []);
+  // Pri dvoch stratégiách v pohľade Spolu aj čiary jednotlivých častí.
+  const parts = !st && dual() ? ['p', 'k'].map(x => { const q = portSeries(x); return q ? { x, pts: ps.map(p => [p.t, valAt(q, p.t)]) } : null; }).filter(Boolean) : [];
+  const PCOL = { p: '#b7791f', k: '#6d28d9' };
   drawChart(box, {
-    label: 'Vývoj portfólia', ml: 52, lines: [{ pts: val, color: '#14532d', width: 2 }, { pts: inv, color: '#66706a', width: 1.5, dash: '5 4', step: true }],
+    label: 'Vývoj portfólia', ml: 52, lines: [{ pts: val, color: '#14532d', width: 2 }, { pts: inv, color: '#66706a', width: 1.5, dash: '5 4', step: true }, ...parts.map(q => ({ pts: q.pts, color: PCOL[q.x], width: 1.3 }))],
     markers, yFmt: v => v >= 10000 ? nf(v / 1000, 0) + ' k' : v >= 1000 ? nf(v / 1000, 1) + ' k' : nf(v, 0),
     tip: i => { const p = ps[i], z = p.value - p.inv;
       return `<b>${p.now ? 'teraz' : new Date(p.t).toLocaleDateString('sk-SK')}</b><br>Hodnota ${eur(p.value)}<br>Vložené ${eur(p.inv)}<br>Zisk ${z >= 0 ? '+' : ''}${eur(z)}${p.inv ? ` (${nf((p.value / p.inv - 1) * 100, 1)} %)` : ''}`
         + `<br><span style="opacity:.75">ETF ${eur(p.etfV)} · zlato ${eur(p.auV)} · hotovosť ${eur(p.cash)}</span>`
+        + parts.map(q => `<br>${ST[q.x]}: ${eur(q.pts[i][1])}`).join('')
         + p.trades.map(t => `<br>• ${TYPES[t.type]}${t.qty ? ' ' + nf(t.qty, 2) + (t.type.startsWith('au') ? ' oz' : ' ks') : ''} za ${eur(t.sum, 2)}${unit(t)}${t.sw ? ' · ' + t.sw : ''}`).join(''); },
   });
-  legend.innerHTML = `<span><i style="border-top:2px solid #14532d"></i>Hodnota</span><span><i style="border-color:#66706a"></i>Vložené spolu</span><span><b style="color:#0f766e">●</b> ETF ${esc(ix.etf.ticker)}</span><span><b style="color:#b7791f">●</b> zlato</span><span><b style="color:#66706a">●</b> vklad</span>`;
+  legend.innerHTML = `<span><i style="border-top:2px solid #14532d"></i>Hodnota</span><span><i style="border-color:#66706a"></i>Vložené spolu</span><span><b style="color:#0f766e">●</b> ETF ${esc(ix.etf.ticker)}</span><span><b style="color:#b7791f">●</b> zlato</span><span><b style="color:#66706a">●</b> vklad</span>` + parts.map(q => `<span><i style="border-top:2px solid ${PCOL[q.x]}"></i>${ST[q.x]}</span>`).join('');
 }
+
+function valAt(q, t) { let v = 0; for (const p of q) { if (p.t <= t) v = p.value; else break; } return v; }
 
 // ---------- portfólio ----------
 function renderPort() {
-  const h = holdings(), v = value(h), ix = S.cfg.indices[S.idx];
+  const D = dual(), pst = D ? (S.pst || 'all') : 'all', st = pst === 'all' ? undefined : pst;
+  const h = holdings(undefined, st), v = value(h), ix = S.cfg.indices[S.idx];
+  const split = D ? ['p', 'k'].map(x => { const hh = holdings(undefined, x); return { x, h: hh, v: value(hh) }; }) : [];
+  const tot = split.reduce((a, b) => a + b.v.total, 0);
   const today = new Date().toISOString().slice(0, 10);
-  const tr = [...S.store.trades].sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id);
+  const tr = [...S.store.trades].filter(t => !st || stOf(t) === st).sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id);
   const pz = (a, b) => b ? `<span class="${a - b >= 0 ? 'pos' : 'neg'}">${a - b >= 0 ? '+' : ''}${eur(a - b)} (${nf((a / b - 1) * 100, 1)} %)</span>` : '—';
   const auNowOz = v.auSell != null && h.oz > 0 ? v.auSell / h.oz : (S.latest?.quotes?.gold?.price ? S.latest.quotes.gold.price / v.fx * (S.cfg.goldSellFactor || 0.984) : null);
   const unitP = t => t.qty > 0 ? `<br><span class="small muted">${eur(t.sum / t.qty, 2)}/${t.type.startsWith('au') ? 'oz' : 'ks'}</span>` : '';
   $('#v-port').innerHTML = `
+  ${D ? `<div class="card">
+    <div class="seg" id="segP">${[['all', 'Spolu'], ['p', 'Pôvodná'], ['k', 'Kanál + RSI']].map(([x, n]) => `<button data-p="${x}" class="${x === pst ? 'on' : ''}">${n}</button>`).join('')}</div>
+    <table>
+      <tr><th>Stratégia</th><th class="num">ETF</th><th class="num">Zlato</th><th class="num">Hodnota</th><th class="num">Podiel</th></tr>
+      ${split.map(o => `<tr><td>${ST[o.x]}</td><td class="num">${nf(o.h.etf, 2)} ks</td><td class="num">${nf(o.h.oz, 2)} oz</td><td class="num">${eur(o.v.total)}</td><td class="num">${tot ? nf(o.v.total / tot * 100, 0) + ' %' : '—'}</td></tr>`).join('')}
+    </table>
+    <div class="small muted" style="margin-top:6px">Pri presune predávaš a nakupuješ len z časti tej stratégie, ktorej prišiel signál.</div>
+  </div>` : ''}
   <div class="card">
-    <h2>Súhrn</h2>
+    <h2>Súhrn${st ? ': ' + ST[st] : ''}</h2>
     <table>
       <tr><th>Hodnota portfólia</th><th class="num">${eur(v.total)}</th></tr>
       <tr><td>Vložené spolu</td><td class="num">${eur(h.invested)}</td></tr>
@@ -624,6 +682,7 @@ function renderPort() {
       <label>Typ<select name="type">${Object.entries(TYPES).map(([k, n]) => `<option value="${k}">${n}</option>`).join('')}</select></label>
       <label>Množstvo (ks / oz)<input name="qty" inputmode="decimal" placeholder="napr. 1"></label>
       <label>Suma v € (s poplatkami)<input name="sum" inputmode="decimal" required placeholder="napr. 500"></label>
+      ${D ? `<label class="full">Stratégia<select name="st">${Object.entries(ST).map(([x, n]) => `<option value="${x}" ${x === (st || 'p') ? 'selected' : ''}>${n}</option>`).join('')}</select></label>` : ''}
       <label class="full">Presun podľa hladiny<select name="sw">${Object.entries(SWITCH).map(([k, n]) => `<option value="${k}">${n}</option>`).join('')}</select></label>
       <div class="full small muted">Pri presune zapíš predaj aj nákup a pri jednom z nich vyber hladinu. Podľa posledného presunu sa určuje fáza cyklu.</div>
       <button class="btn full">Pridať</button>
@@ -631,7 +690,7 @@ function renderPort() {
   </div>
   <div class="card">
     <h2>História obchodov</h2>
-    ${tr.length ? `<table>${tr.map(t => `<tr><td>${new Date(t.date).toLocaleDateString('sk-SK')}<br><span class="small muted">${TYPES[t.type]}${t.sw ? ' · ' + t.sw : ''}</span></td><td class="num">${t.qty ? nf(t.qty, 2) + (t.type.startsWith('au') ? ' oz' : ' ks') : ''}</td><td class="num">${eur(+t.sum, 2)}${unitP(t)}</td><td><button class="del" data-del="${t.id}" aria-label="Zmazať">×</button></td></tr>`).join('')}</table>` : '<div class="small muted">Zatiaľ žiadne obchody.</div>'}
+    ${tr.length ? `<table>${tr.map(t => `<tr><td>${new Date(t.date).toLocaleDateString('sk-SK')}<br><span class="small muted">${TYPES[t.type]}${t.sw ? ' · ' + t.sw : ''}${D ? ' · ' + ST[stOf(t)] : ''}</span></td><td class="num">${t.qty ? nf(t.qty, 2) + (t.type.startsWith('au') ? ' oz' : ' ks') : ''}</td><td class="num">${eur(+t.sum, 2)}${unitP(t)}</td><td><button class="del" data-del="${t.id}" aria-label="Zmazať">×</button></td></tr>`).join('')}</table>` : '<div class="small muted">Zatiaľ žiadne obchody.</div>'}
   </div>
   <div class="card">
     <h2>Nastavenia</h2>
@@ -653,7 +712,7 @@ function renderPort() {
   $('#f').onsubmit = e => {
     e.preventDefault(); const f = new FormData(e.target);
     const num = s => parseFloat(String(s).replace(/\s/g, '').replace(',', '.'));
-    const t = { id: Date.now(), date: f.get('date'), type: f.get('type'), qty: num(f.get('qty')) || 0, sum: num(f.get('sum')), sw: f.get('sw') };
+    const t = { id: Date.now(), date: f.get('date'), type: f.get('type'), qty: num(f.get('qty')) || 0, sum: num(f.get('sum')), sw: f.get('sw'), st: f.get('st') || 'p' };
     if (!(t.sum >= 0)) { alert('Zadaj sumu v €.'); return; }
     if (t.type !== 'dep' && !(t.qty > 0)) { alert('Zadaj množstvo (ks alebo oz).'); return; }
     S.store.trades.push(t); save(); render();
@@ -662,7 +721,8 @@ function renderPort() {
   if ($('#pinOn')) $('#pinOn').onclick = () => openLock('set');
   if ($('#pinChg')) $('#pinChg').onclick = () => openLock('verify', () => openLock('set'));
   if ($('#pinOff')) $('#pinOff').onclick = () => openLock('verify', () => { setPin(null); render(); });
-  portChart($('#pchart'), $('#plegend'));
+  portChart($('#pchart'), $('#plegend'), st);
+  if ($('#segP')) $('#segP').onclick = e => { const x = e.target.dataset.p; if (x) { S.pst = x; renderPort(); } };
   $('#fs').onchange = e => {
     if (e.target.name === 'kanal') { S.store.kanal = e.target.checked; save(); if (!S.store.kanal && S.cidx === 'kanal') S.cidx = null; load(); return; }
     S.store.primary = S.idx = e.target.value; save(); render(); };
@@ -764,7 +824,7 @@ function renderStratKanal(el) {
     <h2>Ako to beží</h2>
     <ul class="rules">
       <li>Robot na GitHube ráta obe stratégie naraz. Pri tejto pošle notifikáciu „Kanál + RSI“: buď <b>presun potvrdený</b>, alebo <b>hladina dosiahnutá, čaká sa na RSI</b>.</li>
-      <li>Fázu cyklu tejto stratégie si robot drží sám (východisko: posledný presun L2 v 04/2026, teda všetko v akciách). Obchody v Portfóliu ju neovplyvňujú.</li>
+      <li>Fázu cyklu v aplikácii určujú tvoje presuny zapísané v Portfóliu pod stratégiou Kanál + RSI. Robot si pre notifikácie vedie vlastnú teoretickú fázu (východisko: posledný presun L2 v 04/2026). Ak by sa od tvojej líšila, riaď sa aplikáciou.</li>
       <li>Každá hladina platí raz za cyklus, rovnako ako pri pevných hladinách.</li>
       <li>Backtest 1975–2026 (500 €/mes.): 14,1 % ročne, 6 presunov, najhoršie 19-ročné obdobie 7,2 % ročne.</li>
     </ul>
