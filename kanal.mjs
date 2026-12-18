@@ -74,17 +74,48 @@ export function kanalNow(pre, rows, curR) {
 }
 
 // Rozhodnutie podľa fázy cyklu. ph = { hf:{H1,H2}, lf:{L1,L2}, wait:{} } (hf = použité horné hladiny v cykle).
-// hold = { stock, gold }: či ešte držíš akcie / zlato. H2 a L2 predávajú všetko, čo držíš, aj keď už v cykle boli
-// (napr. ETF kúpené mesačnými vkladmi po H2 alebo mince nasporené po L2). H1/L1 platia raz za cyklus.
-// Vráti { move: 'H1'|'H2'|'L1'|'L2'|null, waiting: hladina čakajúca na RSI alebo null }.
-export function decide(ph, r, L, okH, okL, hold) {
+// Otočenie RSI (pravidlo od 19. 12. 2026): hladina sa „zbrojí“, až keď je ratio nad H1 a RSI je zároveň 65 a viac.
+// Signál (fire) vznikne, keď potom RSI klesne pod 65 a ratio je stále nad H1. Hladina signálu sa určí v tej chvíli:
+// ratio nad H2 → H2, inak H1. Keď ratio klesne na H1 alebo pod, zbrojenie aj signál sa zrušia. Dole zrkadlovo (L1, RSI 35).
+export function rsiTurn(prev, r, L, rsi, when) {
+  const t = { armH: false, armL: false, fireH: null, fireL: null, ...(prev || {}), newH: false, newL: false };
+  if (r > L.H1) {
+    if (rsi >= KANAL.rsiHi) t.armH = true;
+    else if (t.armH) { t.armH = false; t.fireH = { level: r > L.H2 ? 'H2' : 'H1', date: when, r, rsi }; t.newH = true; }
+  } else { t.armH = false; t.fireH = null; }
+  if (r <= L.L1) {
+    if (rsi <= KANAL.rsiLo) t.armL = true;
+    else if (t.armL) { t.armL = false; t.fireL = { level: r <= L.L2 ? 'L2' : 'L1', date: when, r, rsi }; t.newL = true; }
+  } else { t.armL = false; t.fireL = null; }
+  return t;
+}
+
+// Stav otočenia RSI z mesačných dát od 1975 (keď robot ešte nedodal živý stav).
+export function rsiTurnMonthly(pre, rows, curR) {
+  const s = monthlySeries(pre, rows);
+  if (curR > 0) s[s.length - 1] = { ...s[s.length - 1], r: curR };
+  const tr = trendByYear(s), R = rsi(s.map(x => x.r));
+  let t = null;
+  s.forEach((x, j) => { if (x.m >= '1975-01') t = rsiTurn(t, x.r, levelsFor(tr, x.m), R[j], x.m); });
+  return t;
+}
+
+// Rozhodnutie podľa držby a otočenia RSI. hold = { stock, gold } (čo držíš v tejto stratégii), t = rsiTurn.
+// H2/L2 predávajú všetko, čo držíš. H1/L1 platia raz za cyklus (ph.hf / ph.lf).
+// Vráti { move, waiting }: waiting = ratio je za hladinou, ale RSI sa ešte neotočilo.
+export function decide(ph, r, L, t, hold) {
   let move = null, waiting = null;
   const hs = hold ? hold.stock : !ph.hf.H2, hg = hold ? hold.gold : !ph.lf.L2;
-  if (hs && r > L.H2) { if (okH) move = 'H2'; else waiting = 'H2'; }
-  else if (!ph.hf.H1 && r > L.H1) { if (okH) move = 'H1'; else waiting = 'H1'; }
+  const fH = t?.fireH?.level, fL = t?.fireL?.level;
+  if (hs && fH === 'H2') move = 'H2';
+  else if (hs && fH === 'H1' && !ph.hf.H1) move = 'H1';
+  else if (hs && r > L.H2) waiting = 'H2';
+  else if (hs && r > L.H1 && !ph.hf.H1) waiting = 'H1';
   if (!move && !waiting) {
-    if (hg && r <= L.L2) { if (okL) move = 'L2'; else waiting = 'L2'; }
-    else if (!ph.lf.L1 && r <= L.L1) { if (okL) move = 'L1'; else waiting = 'L1'; }
+    if (hg && fL === 'L2') move = 'L2';
+    else if (hg && fL === 'L1' && !ph.lf.L1) move = 'L1';
+    else if (hg && r <= L.L2) waiting = 'L2';
+    else if (hg && r <= L.L1 && !ph.lf.L1) waiting = 'L1';
   }
   return { move, waiting };
 }
