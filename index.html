@@ -152,12 +152,14 @@ async function load() {
   try { S.cfg = await getJson('config.json'); } catch (e) { $('#upd').textContent = 'chyba konfigurácie'; return; }
   S.idx = S.idx || S.store.primary || S.cfg.primary;
   const base = S.cfg.dataUrl, t = '?t=' + Date.now();
-  const [latest, history, recent, daily] = await Promise.all([
+  const [latest, history, recent, daily, signals] = await Promise.all([
     getJson(base + 'latest.json' + t).catch(() => null),
     getJson(base + 'history.json' + t).catch(() => getJson('seed/history.json').catch(() => null)),
     getJson(base + 'recent.json' + t).catch(() => []),
     getJson(base + 'daily.json' + t).catch(() => null),
+    getJson(base + 'signals.json' + t).catch(() => []),
   ]);
+  S.signals = Array.isArray(signals) ? signals : [];
   S.latest = latest; S.history = history; S.recent = recent || []; S.daily = daily;
   S.kn = null;
   if (S.cfg.kanal && S.store.kanal && S.history) {
@@ -354,6 +356,20 @@ function kanalCard() {
   </div>`;
 }
 
+// Posledné signály od robota (signals.json). Texty sú od robota, preto vždy cez esc().
+function signalsCard() {
+  const all = S.signals || [], n = S.sigAll ? all.length : 3;
+  if (!all.length) return '<div class="card"><h2>Posledné signály</h2><div class="small muted">Zatiaľ žiadne. Signály sa ukladajú od 19. 12. 2026.</div></div>';
+  const col = { rotating_light: 'var(--warn)', bell: '#6d28d9', calendar: 'var(--accent)', warning: 'var(--gold)' };
+  return `<div class="card"><h2>Posledné signály</h2>
+    ${all.slice(0, n).map(x => `<div style="border-left:3px solid ${col[x.tag] || 'var(--line)'};padding:2px 0 2px 8px;margin:8px 0">
+      <div class="small muted">${new Date(x.t).toLocaleString('sk-SK', { day: 'numeric', month: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</div>
+      <div style="font-weight:600">${esc(x.title)}</div>
+      <div class="small" style="white-space:pre-line">${esc(x.message)}</div></div>`).join('')}
+    ${all.length > 3 ? `<button class="btn ghost" id="sigMore">${S.sigAll ? 'Zobraziť menej' : `Zobraziť všetky (${all.length})`}</button>` : ''}
+  </div>`;
+}
+
 // ---------- prehľad ----------
 function scaleHtml(r, L) {
   const lo = Math.min(L.L2 * 0.85, r * 0.95), hi = Math.max(L.H2 * 1.12, r * 1.05);
@@ -382,6 +398,7 @@ function renderHome() {
     ${scaleHtml(r, L)}
     <div class="small muted">${esc(ix.name)} ${nf(q[k]?.price, 0)} · zlato ${nf(q.gold?.price, 0)} $/oz${q.gold?.src?.includes('GC=F') ? ' (futures)' : ''}</div>
   </div>
+  ${signalsCard()}
   <div class="card rec ${a.alert ? 'alert' : ''}">
     <h2>Odporúčanie teraz${dual() ? ' (pôvodná)' : ''}</h2>
     <div class="what">${a.what}</div>
@@ -416,6 +433,7 @@ function renderHome() {
     <h2>${esc(S.cfg.indices[other].name)} ÷ zlato</h2>
     <div class="row"><b style="font-size:22px">${nf(ro)}</b><span class="muted">${ro > Lo.H2 ? 'nad H2' : ro > Lo.H1 ? 'nad H1' : ro <= Lo.L2 ? 'na/pod L2' : ro <= Lo.L1 ? 'na/pod L1' : 'medzi L1 a H1'} · L1 ${nf(Lo.L1, 0)} · M ${nf(Lo.M, 0)} · H1 ${nf(Lo.H1, 0)}</span></div>
   </div>`;
+  if ($('#sigMore')) $('#sigMore').onclick = () => { S.sigAll = !S.sigAll; renderHome(); };
 }
 
 // ---------- graf ----------

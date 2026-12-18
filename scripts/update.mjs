@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import * as K from '../kanal.mjs';
 
 const cfg = JSON.parse(fs.readFileSync('config.json', 'utf8'));
-let DATA, OUT, now;
+let DATA, OUT, now, SIG = [];
 const UA = { 'User-Agent': 'Mozilla/5.0 (ratio-signal; github actions)' };
 
 const readJson = (p, fallback) => { try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return fallback; } };
@@ -86,6 +86,9 @@ async function getQuotes() {
 }
 
 async function notify(title, message, tags = ['chart_with_upwards_trend'], priority = 4) {
+  // Každý signál sa uloží aj do signals.json (posledných 100), aplikácia ho zobrazí na Prehľade.
+  SIG.unshift({ t: now.toISOString(), title, message, tag: tags[0] });
+  SIG.length = Math.min(SIG.length, 100);
   const topic = process.env.NTFY_TOPIC;
   if (!topic) { console.log('[ntfy vypnuté]', title, '|', message); return; }
   const r = await fetch('https://ntfy.sh/', {
@@ -127,6 +130,7 @@ export async function main() {
   const history = readJson(`${DATA}/history.json`, null) || readJson('seed/history.json', { rows: [] });
   const recent = readJson(`${DATA}/recent.json`, []);
   const prevLatest = readJson(`${DATA}/latest.json`, null);
+  SIG = readJson(`${DATA}/signals.json`, []);
 
   const q = await getQuotes();
   const ok = q.spx && q.dow && q.gold;
@@ -231,6 +235,7 @@ export async function main() {
   }
 
   fs.writeFileSync(`${OUT}/state.json`, JSON.stringify(state));
+  fs.writeFileSync(`${OUT}/signals.json`, JSON.stringify(SIG));
   fs.writeFileSync(`${OUT}/history.json`, JSON.stringify(history));
   fs.writeFileSync(`${OUT}/recent.json`, JSON.stringify(recent));
 }
