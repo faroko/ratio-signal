@@ -74,9 +74,9 @@ export function kanalNow(pre, rows, curR) {
 }
 
 // Rozhodnutie podľa fázy cyklu. ph = { hf:{H1,H2}, lf:{L1,L2}, wait:{} } (hf = použité horné hladiny v cykle).
-// Otočenie RSI (pravidlo od 19. 12. 2026): hladina sa „zbrojí“, až keď je ratio nad H1 a RSI je zároveň 65 a viac.
+// Otočenie RSI (pravidlo od 19. 12. 2026): hladina sa aktivuje, až keď je ratio nad H1 a RSI je zároveň 65 a viac.
 // Signál (fire) vznikne, keď potom RSI klesne pod 65 a ratio je stále nad H1. Hladina signálu sa určí v tej chvíli:
-// ratio nad H2 → H2, inak H1. Keď ratio klesne na H1 alebo pod, zbrojenie aj signál sa zrušia. Dole zrkadlovo (L1, RSI 35).
+// ratio nad H2 → H2, inak H1. Keď ratio klesne na H1 alebo pod, aktivácia aj signál sa zrušia. Dole zrkadlovo (L1, RSI 35).
 export function rsiTurn(prev, r, L, rsi, when) {
   const t = { armH: false, armL: false, fireH: null, fireL: null, ...(prev || {}), newH: false, newL: false };
   if (r > L.H1) {
