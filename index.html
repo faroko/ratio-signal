@@ -275,7 +275,7 @@ function value(h) {
 }
 
 // ---------- druhá stratégia: trendový kanál + RSI (kanal.mjs) ----------
-// Hladiny a RSI sa rátajú v telefóne rovnako ako na GitHube. Fázu cyklu drží robot (latest.json → kanal.phase).
+// Hladiny a RSI sa rátajú v telefóne rovnako ako na GitHube. Fázu cyklu a odporúčanie určuje aplikácia podľa tvojich obchodov.
 function kanalCalc() {
   const K = S.K, r = S.latest?.ratios?.spx;
   const kn = K.kanalNow(S.pre, S.history.rows, r);
@@ -824,8 +824,8 @@ function renderStratKanal(el) {
   <div class="card">
     <h2>Ako to beží</h2>
     <ul class="rules">
-      <li>Robot na GitHube ráta obe stratégie naraz. Pri tejto pošle notifikáciu „Kanál + RSI“: buď <b>presun potvrdený</b>, alebo <b>hladina dosiahnutá, čaká sa na RSI</b>.</li>
-      <li>Fázu cyklu v aplikácii určujú tvoje presuny zapísané v Portfóliu pod stratégiou Kanál + RSI. Robot si pre notifikácie vedie vlastnú teoretickú fázu (východisko: posledný presun L2 v 04/2026). Ak by sa od tvojej líšila, riaď sa aplikáciou.</li>
+      <li>Robot na GitHube sleduje obe stratégie naraz a posiela len <b>signály bez odporúčania</b>: prekročenie hladiny kanála (s hodnotou RSI) a pokles RSI pod 65 alebo rast nad 35 (s tým, kde je ratio).</li>
+      <li>Čo urobiť, povie aplikácia podľa tvojej skutočnej držby pod stratégiou Kanál + RSI a podľa presunov, ktoré si zapísal.</li>
       <li>Každá hladina platí raz za cyklus, rovnako ako pri pevných hladinách.</li>
       <li>Backtest 1975–2026 (500 €/mes.): 14,1 % ročne, 6 presunov, najhoršie 19-ročné obdobie 7,2 % ročne.</li>
     </ul>

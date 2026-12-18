@@ -96,14 +96,26 @@ async function notify(title, message, tags = ['chart_with_upwards_trend'], prior
 }
 
 // Udalosti prekročenia hladín medzi predošlou a aktuálnou hodnotou ratio.
+// Signál bez odporúčania: ktorá hladina bola prekročená smerom von (H nahor, L nadol). Čo robiť, povie aplikácia podľa držby.
 export function crossings(prev, cur, L) {
   const ev = [];
   if (!(prev > 0) || !(cur > 0)) return ev;
-  if (prev <= L.H2 && cur > L.H2) ev.push({ level: 'H2', text: `nad H2 (${fmt(L.H2)}): predaj zvyšok akcií za zlato` });
-  else if (prev <= L.H1 && cur > L.H1) ev.push({ level: 'H1', text: `nad H1 (${fmt(L.H1)}): predaj 50 % akcií za zlato, ak ešte nie je predaná` });
-  if (prev > L.L2 && cur <= L.L2) ev.push({ level: 'L2', text: `na L2 (${fmt(L.L2)}) alebo nižšie: predaj zvyšok zlata za akcie` });
-  else if (prev > L.L1 && cur <= L.L1) ev.push({ level: 'L1', text: `na L1 (${fmt(L.L1)}) alebo nižšie: predaj 50 % zlata za akcie, ak ešte nie je predaná` });
+  if (prev <= L.H2 && cur > L.H2) ev.push({ level: 'H2', text: `nad H2 (${fmt(L.H2)})` });
+  else if (prev <= L.H1 && cur > L.H1) ev.push({ level: 'H1', text: `nad H1 (${fmt(L.H1)})` });
+  if (prev > L.L2 && cur <= L.L2) ev.push({ level: 'L2', text: `na alebo pod L2 (${fmt(L.L2)})` });
+  else if (prev > L.L1 && cur <= L.L1) ev.push({ level: 'L1', text: `na alebo pod L1 (${fmt(L.L1)})` });
   return ev;
+}
+
+// Kde je ratio voči hladinám, napr. "medzi H1 2,63 a H2 2,79".
+export function zone(r, L) {
+  const f = n => `${n} ${fmt(L[n])}`;
+  if (r > L.H2) return `nad ${f('H2')}`;
+  if (r > L.H1) return `medzi ${f('H1')} a ${f('H2')}`;
+  if (r > L.M) return `medzi ${f('M')} a ${f('H1')}`;
+  if (r > L.L1) return `medzi ${f('L1')} a ${f('M')}`;
+  if (r > L.L2) return `medzi ${f('L2')} a ${f('L1')}`;
+  return `na alebo pod ${f('L2')}`;
 }
 
 export async function main() {
@@ -142,7 +154,7 @@ export async function main() {
         const lastT = state.notified?.[key] || 0;
         if (now.getTime() - lastT < 72 * 3600e3) continue; // ochrana proti opakovaniu pri kmitaní okolo hladiny
         state.notified = { ...state.notified, [key]: now.getTime() };
-        await notify(`${cfg.indices[k].name}/zlato: ${fmt(ratios[k])}`, `Ratio ${e.text}.`, ['rotating_light'], 5);
+        await notify(`Pôvodná: ${cfg.indices[k].name}/zlato ${e.level}`, `Ratio ${fmt(ratios[k])} je ${e.text}.`, ['rotating_light'], 5);
       }
     }
     state.last = ratios;
@@ -158,32 +170,28 @@ export async function main() {
     if (rows.length && rows[rows.length - 1][0] === month) rows[rows.length - 1] = row; else rows.push(row);
     history.rows = rows;
 
-    // Druhá stratégia: trendový kanál + RSI (iba S&P 500). Vlastná fáza cyklu v state.kanal.
+    // Druhá stratégia: trendový kanál + RSI (iba S&P 500). Len signály, bez odporúčania:
+    // 1) ratio prekročí hladinu kanála smerom von, 2) RSI(15) klesne pod 65 alebo stúpne nad 35.
     if (cfg.kanal?.enabled !== false) {
       try {
         const kn = K.kanalNow(readJson('seed/ratio_pre1975.json', null), rows, ratios.spx);
-        let ph = state.kanal || K.START_PHASE;
-        const d = K.decide(ph, ratios.spx, kn.levels, kn.okH, kn.okL, K.holdOf(ph));
-        const today = now.toISOString().slice(0, 10), tag = 'Kanál + RSI';
-        state.kanalNotified = state.kanalNotified || {};
-        if (d.move) {
-          ph = K.applyMove(ph, d.move, today);
-          await notify(`${tag}: presun ${d.move}`, `S&P 500/zlato ${fmt(ratios.spx)} je ${d.move[0] === 'H' ? 'nad' : 'na alebo pod'} ${d.move} kanála (${fmt(kn.levels[d.move])}), RSI(15) ${fmt(kn.rsi, 1)} presun potvrdzuje: ${K.MOVE_TEXT[d.move]}.`, ['rotating_light'], 5);
-        } else if (d.waiting) {
-          const lastT = state.kanalNotified[d.waiting] || 0;
-          if (!ph.wait?.[d.waiting] && now.getTime() - lastT > 72 * 3600e3) {
-            state.kanalNotified[d.waiting] = now.getTime();
-            await notify(`${tag}: ${d.waiting} dosiahnutá, čaká sa na RSI`, `S&P 500/zlato ${fmt(ratios.spx)} je za hladinou ${d.waiting} kanála (${fmt(kn.levels[d.waiting])}), ale RSI(15) ${fmt(kn.rsi, 1)} ešte presun nepustí (${d.waiting[0] === 'H' ? 'treba pod ' + K.KANAL.rsiHi : 'treba nad ' + K.KANAL.rsiLo}). Zatiaľ nič nerob.`, ['hourglass'], 4);
-          }
-          ph = { ...ph, wait: { [d.waiting]: ph.wait?.[d.waiting] || today } };
-        } else ph = { ...ph, wait: {} };
-        // Mesačný vklad (raz za mesiac): pri ratio ≤ M pribudnú akcie, inak zlato.
-        if (state.kanalMonth !== month && now.getUTCDay() >= 1 && now.getUTCDay() <= 5 && now.getUTCHours() >= 15) {
-          state.kanalMonth = month;
-          ph = { ...ph, hold: { ...K.holdOf(ph), ...(ratios.spx <= kn.levels.M ? { stock: true } : { gold: true }) } };
+        const L = kn.levels, r = ratios.spx, tag = 'Kanál + RSI', rsiT = `RSI(15) ${fmt(kn.rsi, 1)}`;
+        const guard = key => { const t = state.kanalNotified?.[key] || 0; if (now.getTime() - t < 72 * 3600e3) return false; state.kanalNotified = { ...state.kanalNotified, [key]: now.getTime() }; return true; };
+        for (const e of crossings(state.kanalLast?.r, r, L)) {
+          if (guard('lv-' + e.level)) await notify(`${tag}: ${e.level}`, `S&P 500/zlato ${fmt(r)} je ${e.text.replace(/(H|L)(\d)/, '$1$2 kanála')}. ${rsiT} (${kn.rsi < K.KANAL.rsiLo ? 'pod 35' : kn.rsi < K.KANAL.rsiHi ? 'medzi 35 a 65' : 'nad 65'}).`, ['rotating_light'], 5);
         }
-        state.kanal = ph;
-        latest.kanal = { ...kn, phase: ph, waiting: d.waiting };
+        const pr = state.kanalLast?.rsi, mk = month;
+        if (pr >= K.KANAL.rsiHi && kn.rsi < K.KANAL.rsiHi && state.kanalRsiMsg?.hi !== mk) {
+          state.kanalRsiMsg = { ...state.kanalRsiMsg, hi: mk };
+          await notify(`${tag}: RSI pod 65`, `${rsiT} kleslo pod 65. S&P 500/zlato ${fmt(r)}, ${zone(r, L)} (kanál).`, ['bell'], 4);
+        }
+        if (pr <= K.KANAL.rsiLo && kn.rsi > K.KANAL.rsiLo && state.kanalRsiMsg?.lo !== mk) {
+          state.kanalRsiMsg = { ...state.kanalRsiMsg, lo: mk };
+          await notify(`${tag}: RSI nad 35`, `${rsiT} stúplo nad 35. S&P 500/zlato ${fmt(r)}, ${zone(r, L)} (kanál).`, ['bell'], 4);
+        }
+        state.kanalLast = { r, rsi: kn.rsi };
+        delete state.kanal; delete state.kanalMonth;
+        latest.kanal = kn;
         fs.writeFileSync(`${OUT}/latest.json`, JSON.stringify(latest));
       } catch (e) { console.log('Kanál + RSI: chyba výpočtu', e); }
     }
@@ -210,9 +218,9 @@ export async function main() {
       state.monthMsg = month;
       const lines = ['spx', 'dow'].map(k => {
         const L = cfg.indices[k].levels, r = ratios[k];
-        return `${cfg.indices[k].name}: ratio ${fmt(r)} → vklad ${r <= L.M ? 'do akcií (ETF)' : 'na sporenie 1 oz zlata'}`;
+        return `Pôvodná, ${cfg.indices[k].name}: ratio ${fmt(r)}, ${r <= L.M ? 'na alebo pod' : 'nad'} M ${fmt(L.M)}`;
       });
-      if (latest.kanal) lines.push(`Kanál + RSI: M ${fmt(latest.kanal.levels.M)} → vklad ${ratios.spx <= latest.kanal.levels.M ? 'do akcií (ETF)' : 'na sporenie 1 oz zlata'}`);
+      if (latest.kanal) lines.push(`Kanál + RSI: ratio ${fmt(ratios.spx)}, ${ratios.spx <= latest.kanal.levels.M ? 'na alebo pod' : 'nad'} M ${fmt(latest.kanal.levels.M)}, RSI(15) ${fmt(latest.kanal.rsi, 1)}`);
       await notify('Mesačný vklad', lines.join('\n'), ['calendar'], 3);
       fs.writeFileSync(`${OUT}/.monthly`, month);
     }
