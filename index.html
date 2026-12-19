@@ -559,11 +559,15 @@ function drawChart(box, o) {
     show(best);
   };
   // prepojenie s iným grafom: ukáž bod s rovnakým (najbližším) dátumom
+  box._hide = () => hide(true);
   box._showAt = t => { if (t == null) return hide(true); let best = 0; for (let i = 1; i < main.length; i++) if (Math.abs(main[i][0] - t) < Math.abs(main[best][0] - t)) best = i; show(best, true); };
   svg.addEventListener('pointermove', move); svg.addEventListener('pointerdown', move);
   if (!o.keepTip) svg.addEventListener('pointerleave', () => hide());
   return last;
 }
+
+// Ťuk mimo grafy schová bubliny a čiary na všetkých grafoch.
+document.addEventListener('pointerdown', e => { if (e.target.closest('.chartbox svg')) return; document.querySelectorAll('.chartbox').forEach(b => b._hide && b._hide()); });
 
 const LCOL = { H2: '#b42318', H1: '#b7791f', M: '#66706a', L1: '#0f766e', L2: '#14532d' };
 
