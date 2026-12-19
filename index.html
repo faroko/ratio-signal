@@ -833,7 +833,12 @@ function renderStratKanal(el) {
   <div class="card">
     <div class="seg" id="segS">${segSHtml('kanal')}</div>
     <h2>Trendový kanál + RSI: princíp</h2>
-    <div class="small">Namiesto pevných hladín sa každý január spočíta <b>dlhodobý trend</b> S&amp;P 500 ÷ zlato z dát od roku 1871 do konca minulého roka (priamka v logaritmickej mierke, teraz rastie o ${nf(kn.slope * 100, 2)} % ročne). Stred M = trend, ostatné hladiny sú v rovnakom percentuálnom odstupe ako pevné hladiny okolo 2,01. Presun spúšťa <b>otočenie mesačného RSI(15)</b>: do zlata, keď RSI pri ratio nad H1 bolo 65 a viac a potom klesne pod 65; do akcií, keď RSI pri ratio pod L1 bolo 35 a menej a potom stúpne nad 35. Hladinu (H1 alebo H2, L1 alebo L2) určí ratio v chvíli otočenia. Nepredáva sa tak do silného trendu.</div>
+    <div class="small">
+      <p style="margin:4px 0"><b>1. Hladiny sa posúvajú s trendom.</b> Pomer S&amp;P 500 ÷ zlato dlhodobo pomaly rastie (teraz asi ${nf(kn.slope * 100, 1)}&nbsp;% ročne). Stred M preto nie je pevné číslo, ale táto dlhodobá rastúca čiara. Ostatné hladiny sú nad ňou a pod ňou v rovnakých odstupoch ako pri pôvodnej stratégii (H1 +19&nbsp;%, H2 +26&nbsp;%, L1 −16&nbsp;%, L2 −29&nbsp;%). Prepočítajú sa raz ročne v januári.</p>
+      <p style="margin:4px 0"><b>2. RSI ukazuje silu pohybu.</b> RSI nad 65 znamená, že ratio práve silno rastie. Pod 35 silno klesá.</p>
+      <p style="margin:4px 0"><b>3. Presun v dvoch krokoch.</b> Keď je ratio nad H1 a zároveň silno rastie (RSI 65+), hladina sa <b>aktivuje</b>. Ešte nepredávaš. Keď rast zoslabne (RSI klesne pod 65) a ratio je stále nad H1, hladina sa <b>spustí</b>: nad H2 predáš všetky akcie, medzi H1 a H2 polovicu. Dole je to naopak: keď je ratio pod L1 a silno klesá (RSI 35 a menej), hladina sa aktivuje. Keď RSI stúpne nad 35, kupuješ akcie: pod L2 za všetko zlato, inak za polovicu.</p>
+      <p style="margin:4px 0" class="muted">Zmysel: nepredávať akcie, kým ešte silno rastú, a nekupovať ich, kým ešte padajú. Presun príde až vtedy, keď sa pohyb začne otáčať.</p>
+    </div>
   </div>
   <div class="card">
     <h2>Hladiny ${kn.month.slice(0, 4)}</h2>
