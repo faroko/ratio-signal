@@ -1,5 +1,5 @@
 /* Ratio signál service worker: aplikácia funguje aj offline s poslednými dátami. */
-const V = 'ratio-signal-v18';
+const V = 'ratio-signal-v19';
 const SHELL = ['./', 'index.html', 'config.json', 'manifest.webmanifest', 'seed/history.json', 'seed/ratio_pre1975.json', 'kanal.mjs', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-180.png', 'icons/fav-64.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(V).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V).map(k => caches.delete(k)))).then(() => self.clients.claim())); });

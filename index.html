@@ -524,18 +524,26 @@ function drawChart(box, o) {
   g += `<circle cx="${X(last[0])}" cy="${Y(last[1])}" r="4.5" fill="${o.lines[0].color === '#1c1f1d' ? '#14532d' : o.lines[0].color}"/><line id="vl" x1="-10" x2="-10" y1="${mt}" y2="${H - mb}" stroke="#c9cec7"/><circle id="hov" r="4" fill="#fff" stroke="#1c1f1d" stroke-width="1.5" cx="-10" cy="-10"/>`;
   box.insertAdjacentHTML('beforeend', `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${o.label || 'Graf'}">${g}</svg>`);
   const svg = box.querySelector('svg'), tip = box.querySelector('.tip'), hov = svg.querySelector('#hov'), vl = svg.querySelector('#vl');
-  const move = e => {
-    const rc = svg.getBoundingClientRect(), sx = (e.clientX - rc.left) / rc.width * W;
-    let best = 0; for (let i = 1; i < main.length; i++) if (Math.abs(X(main[i][0]) - sx) < Math.abs(X(main[best][0]) - sx)) best = i;
-    const p = main[best]; hov.setAttribute('cx', X(p[0])); hov.setAttribute('cy', Y(p[1]));
+  const show = (best, ext) => {
+    const rc = svg.getBoundingClientRect(), p = main[best];
+    hov.setAttribute('cx', X(p[0])); hov.setAttribute('cy', Y(p[1]));
     vl.setAttribute('x1', X(p[0])); vl.setAttribute('x2', X(p[0]));
     tip.innerHTML = o.tip(best); tip.style.display = 'block';
     const px = X(p[0]) / W * rc.width, py = Y(p[1]) / H * rc.height;
     tip.style.left = Math.min(Math.max(px - tip.offsetWidth / 2, 0), rc.width - tip.offsetWidth) + 'px';
     tip.style.top = (py - tip.offsetHeight - 10 < 0 ? py + 14 : py - tip.offsetHeight - 10) + 'px';
+    if (!ext && o.onHover) o.onHover(p[0]);
   };
+  const hide = ext => { tip.style.display = 'none'; hov.setAttribute('cx', -10); vl.setAttribute('x1', -10); vl.setAttribute('x2', -10); if (!ext && o.onHover) o.onHover(null); };
+  const move = e => {
+    const rc = svg.getBoundingClientRect(), sx = (e.clientX - rc.left) / rc.width * W;
+    let best = 0; for (let i = 1; i < main.length; i++) if (Math.abs(X(main[i][0]) - sx) < Math.abs(X(main[best][0]) - sx)) best = i;
+    show(best);
+  };
+  // prepojenie s iným grafom: ukáž bod s rovnakým (najbližším) dátumom
+  box._showAt = t => { if (t == null) return hide(true); let best = 0; for (let i = 1; i < main.length; i++) if (Math.abs(main[i][0] - t) < Math.abs(main[best][0] - t)) best = i; show(best, true); };
   svg.addEventListener('pointermove', move); svg.addEventListener('pointerdown', move);
-  svg.addEventListener('pointerleave', () => { tip.style.display = 'none'; hov.setAttribute('cx', -10); vl.setAttribute('x1', -10); vl.setAttribute('x2', -10); });
+  if (!o.keepTip) svg.addEventListener('pointerleave', () => hide());
   return last;
 }
 
@@ -571,14 +579,16 @@ function kanalChart(box) {
   const pts = cut(ks.pts), names = ['H2', 'H1', 'M', 'L1', 'L2'];
   const lines = [{ pts, color: '#1c1f1d' }, ...names.map(n => ({ pts: cut(ks.lv[n]), color: LCOL[n], dash: n === 'M' ? '' : '5 4', width: 1.2 }))];
   const L = S.kn.levels;
-  drawChart(box, { label: 'Ratio a trendový kanál', log: true, lines,
-    tip: i => { const t = pts[i][0], j = ks.pts.findIndex(p => p[0] === t), dt = new Date(t);
-      return dt.toLocaleDateString('sk-SK', { month: 'numeric', year: 'numeric' }) + `: ratio ${nf(pts[i][1])}<br>` + names.map(n => `${n} ${nf(ks.lv[n][j][1])}`).join(' · ') + `<br>RSI ${nf(ks.rsi[j][1], 1)}`; } });
+  const c2 = $('#chart2'), mLab = (t, last) => new Date(t).toLocaleDateString('sk-SK', { month: 'numeric', year: 'numeric' }) + (last ? ' (teraz, mesiac ešte beží)' : '');
+  const keep = matchMedia('(pointer: coarse)').matches; // na mobile ostane čiara po ťuknutí
+  drawChart(box, { label: 'Ratio a trendový kanál', log: true, lines, keepTip: keep, onHover: t => c2._showAt && c2._showAt(t),
+    tip: i => { const t = pts[i][0], j = ks.pts.findIndex(p => p[0] === t);
+      return mLab(t, i === pts.length - 1) + `: ratio ${nf(pts[i][1])}<br>` + names.map(n => `${n} ${nf(ks.lv[n][j][1])}`).join(' · ') + `<br>RSI ${nf(ks.rsi[j][1], 1)}`; } });
   $('#legend').innerHTML = names.map(n => `<span><i style="border-color:${LCOL[n]}"></i>${n} ${nf(L[n])}</span>`).join('') + `<span>log. os · teraz ${nf(S.latest.ratios.spx)} · hladiny sa posúvajú s trendom</span>`;
   const rp = cut(ks.rsi);
-  drawChart($('#chart2'), { label: 'RSI', log: false, ml: 40, lines: [{ pts: rp, color: '#6d28d9' }], include: [0, 100],
+  drawChart(c2, { label: 'RSI', log: false, ml: 40, lines: [{ pts: rp, color: '#6d28d9' }], include: [0, 100], keepTip: keep, onHover: t => box._showAt && box._showAt(t),
     hlines: [{ v: 65, color: '#b42318', label: '65' }, { v: 35, color: '#0f766e', label: '35' }],
-    yFmt: v => nf(v, 0), tip: i => new Date(rp[i][0]).toLocaleDateString('sk-SK', { month: 'numeric', year: 'numeric' }) + ': RSI ' + nf(rp[i][1], 1) });
+    yFmt: v => nf(v, 0), tip: i => mLab(rp[i][0], i === rp.length - 1) + ': RSI ' + nf(rp[i][1], 1) });
 }
 
 // ---------- vývoj portfólia ----------
