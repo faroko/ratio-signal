@@ -116,7 +116,7 @@ form.grid input,form.grid select{width:100%}
       <div id="chart" class="chartbox"><div class="tip"></div></div>
       <div class="legend" id="legend"></div>
       <div id="rsiWrap" class="hidden" style="margin-top:12px">
-        <h2>RSI(15) mesačne</h2>
+        <h2 id="rsiTitle">RSI(15) mesačne</h2>
         <div id="chart2" class="chartbox"><div class="tip"></div></div>
         <div class="legend"><span><i style="border-color:#b42318"></i>65: nad ním sa presun H čaká</span><span><i style="border-color:#0f766e"></i>35: pod ním sa presun L čaká</span></div>
       </div>
@@ -300,7 +300,7 @@ function kanalSeries() {
   const K = S.K, s = K.monthlySeries(S.pre, S.history.rows);
   if (S.latest?.ratios?.spx) s[s.length - 1] = { ...s[s.length - 1], r: S.latest.ratios.spx };
   const tr = K.trendByYear(s), R = K.rsi(s.map(x => x.r));
-  const out = { n: S.history.rows.length, r: S.latest?.ratios?.spx, pts: [], lv: { L2: [], L1: [], M: [], H1: [], H2: [] }, rsi: [] };
+  const out = { s, tr, n: S.history.rows.length, r: S.latest?.ratios?.spx, pts: [], lv: { L2: [], L1: [], M: [], H1: [], H2: [] }, rsi: [] };
   s.forEach((x, j) => {
     if (x.m < '1975-01') return;
     const t = Date.UTC(+x.m.slice(0, 4), +x.m.slice(5, 7) - 1, 15), L = K.levelsFor(tr, x.m);
@@ -308,6 +308,24 @@ function kanalSeries() {
     for (const n in out.lv) out.lv[n].push([t, L[n]]);
   });
   return (S.knSer = out);
+}
+
+// Denné body pre 6 mesiacov: ratio z denných dát a „priebežné“ mesačné RSI(15) –
+// ako keby mesiac skončil v ten deň (presne to, čo robot kontroluje pri každom behu).
+function kanalDaily(ks) {
+  const s = ks.s, n = S.K.KANAL?.rsiN || 15, au = [], ad = [];
+  for (let i = 1; i < s.length; i++) { const d = s[i].r - s[i - 1].r, up = Math.max(d, 0), dn = Math.max(-d, 0);
+    au[i] = au[i - 1] == null ? up : au[i - 1] + (up - au[i - 1]) / n; ad[i] = ad[i - 1] == null ? dn : ad[i - 1] + (dn - ad[i - 1]) / n; }
+  const out = { pts: [], rsi: [], lv: { L2: [], L1: [], M: [], H1: [], H2: [] } };
+  for (const [t, r] of series('spx', 'm6')) {
+    const m = new Date(t).toISOString().slice(0, 7); let j = s.findIndex(x => x.m === m); if (j < 0) j = s.length;
+    const d = r - s[j - 1].r, up = Math.max(d, 0), dn = Math.max(-d, 0);
+    const a = au[j - 1] == null ? up : au[j - 1] + (up - au[j - 1]) / n, b = ad[j - 1] == null ? dn : ad[j - 1] + (dn - ad[j - 1]) / n;
+    const L = S.K.levelsFor(ks.tr, m);
+    out.pts.push([t, r]); out.rsi.push([t, b === 0 ? 100 : 100 - 100 / (1 + a / b)]);
+    for (const k in out.lv) out.lv[k].push([t, L[k]]);
+  }
+  return out;
 }
 
 function kanalPhase(ph) {
@@ -573,19 +591,22 @@ function renderChart() {
 
 function kanalChart(box) {
   const segR = $('#segRange');
-  const rng = S.range === 'm6' ? 'y2' : S.range; // mesačné dáta, 6 mesiacov nedáva zmysel
-  segR.innerHTML = RANGES.filter(([k]) => k !== 'm6').map(([k, n]) => `<button data-r="${k}" class="${k === rng ? 'on' : ''}">${n}</button>`).join('');
-  const ks = kanalSeries(), from = CUT[rng] ? Date.now() - CUT[rng] * DAY : -Infinity, cut = a => a.filter(p => p[0] >= from);
-  const pts = cut(ks.pts), names = ['H2', 'H1', 'M', 'L1', 'L2'];
-  const lines = [{ pts, color: '#1c1f1d' }, ...names.map(n => ({ pts: cut(ks.lv[n]), color: LCOL[n], dash: n === 'M' ? '' : '5 4', width: 1.2 }))];
+  const rng = S.range;
+  segR.innerHTML = RANGES.map(([k, n]) => `<button data-r="${k}" class="${k === rng ? 'on' : ''}">${n}</button>`).join('');
+  const ks = kanalSeries(), daily = rng === 'm6', from = CUT[rng] ? Date.now() - CUT[rng] * DAY : -Infinity, cut = a => a.filter(p => p[0] >= from);
+  const src = daily ? kanalDaily(ks) : ks;
+  const pts = cut(src.pts), names = ['H2', 'H1', 'M', 'L1', 'L2'];
+  const lines = [{ pts, color: '#1c1f1d' }, ...names.map(n => ({ pts: cut(src.lv[n]), color: LCOL[n], dash: n === 'M' ? '' : '5 4', width: 1.2 }))];
   const L = S.kn.levels;
-  const c2 = $('#chart2'), mLab = (t, last) => new Date(t).toLocaleDateString('sk-SK', { month: 'numeric', year: 'numeric' }) + (last ? ' (teraz, mesiac ešte beží)' : '');
+  const c2 = $('#chart2'), mLab = (t, last) => daily ? (last ? 'teraz' : new Date(t).toLocaleDateString('sk-SK'))
+    : new Date(t).toLocaleDateString('sk-SK', { month: 'numeric', year: 'numeric' }) + (last ? ' (teraz, mesiac ešte beží)' : '');
   const keep = matchMedia('(pointer: coarse)').matches; // na mobile ostane čiara po ťuknutí
   drawChart(box, { label: 'Ratio a trendový kanál', log: true, lines, keepTip: keep, onHover: t => c2._showAt && c2._showAt(t),
-    tip: i => { const t = pts[i][0], j = ks.pts.findIndex(p => p[0] === t);
-      return mLab(t, i === pts.length - 1) + `: ratio ${nf(pts[i][1])}<br>` + names.map(n => `${n} ${nf(ks.lv[n][j][1])}`).join(' · ') + `<br>RSI ${nf(ks.rsi[j][1], 1)}`; } });
+    tip: i => { const t = pts[i][0], j = src.pts.findIndex(p => p[0] === t);
+      return mLab(t, i === pts.length - 1) + `: ratio ${nf(pts[i][1])}<br>` + names.map(n => `${n} ${nf(src.lv[n][j][1])}`).join(' · ') + `<br>RSI ${nf(src.rsi[j][1], 1)}`; } });
   $('#legend').innerHTML = names.map(n => `<span><i style="border-color:${LCOL[n]}"></i>${n} ${nf(L[n])}</span>`).join('') + `<span>log. os · teraz ${nf(S.latest.ratios.spx)} · hladiny sa posúvajú s trendom</span>`;
-  const rp = cut(ks.rsi);
+  const rp = cut(src.rsi);
+  $('#rsiTitle').textContent = daily ? 'RSI(15) mesačné, priebežne po dňoch' : 'RSI(15) mesačne';
   drawChart(c2, { label: 'RSI', log: false, ml: 40, lines: [{ pts: rp, color: '#6d28d9' }], include: [0, 100], keepTip: keep, onHover: t => box._showAt && box._showAt(t),
     hlines: [{ v: 65, color: '#b42318', label: '65' }, { v: 35, color: '#0f766e', label: '35' }],
     yFmt: v => nf(v, 0), tip: i => mLab(rp[i][0], i === rp.length - 1) + ': RSI ' + nf(rp[i][1], 1) });
