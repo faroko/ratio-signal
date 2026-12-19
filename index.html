@@ -187,7 +187,7 @@ const ST = { p: 'Pôvodná', k: 'Kanál + RSI' };
 const dual = () => !!(S.cfg?.kanal && S.store.kanal);
 const mainSt = () => dual() ? 'p' : undefined; // pôvodná stratégia: pri vypnutom kanáli všetky obchody
 function holdings(until, st) {
-  const h = { invested: 0, cash: 0, etf: 0, oz: 0, etfCost: 0, auCost: 0, lastSwitch: null, n: 0 };
+  const h = { invested: 0, cash: 0, etf: 0, oz: 0, etfCost: 0, auCost: 0, lastSwitch: null, n: 0, etfNew: 0, ozNew: 0, lastH1: false, lastL1: false };
   const tr = [...S.store.trades].sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id);
   for (const t of tr) {
     if (until != null && dayT(t.date) > until) break;
@@ -199,7 +199,9 @@ function holdings(until, st) {
     if (t.type === 'etf_sell') { if (h.etf > 0) h.etfCost *= Math.max(0, 1 - q / h.etf); h.etf -= q; h.cash += s; }
     if (t.type === 'au_buy') { h.oz += q; h.auCost += s; h.cash -= s; }
     if (t.type === 'au_sell') { if (h.oz > 0) h.auCost *= Math.max(0, 1 - q / h.oz); h.oz -= q; h.cash += s; }
-    if (t.sw) h.lastSwitch = { tag: t.sw, date: t.date };
+    if (t.type === 'etf_buy') h.etfNew += q;
+    if (t.type === 'au_buy') h.ozNew += q;
+    if (t.sw) { h.lastSwitch = { tag: t.sw, date: t.date }; h.etfNew = 0; h.ozNew = 0; } // nadobudnuté po poslednom presune
     if (h.cash < -0.005) { h.invested -= h.cash; h.cash = 0; } // nákup bez zapísaného vkladu = vlastné peniaze
   }
   return h;
@@ -219,9 +221,9 @@ function advice(k, r, h) {
   const hasStock = h.etf > 0 || h.n === 0;
   // H2/L2 predávajú všetko, čo držíš (aj ETF kúpené po H2 a mince nasporené po L2).
   if (r > L.H2 && hasStock) return { alert: true, lvl: 'H2', what: 'Predaj zvyšok akcií a kúp zlato', why: `Ratio ${nf(r)} je nad H2 (${nf(L.H2)}).` };
-  if (r > L.H1 && !['H1', 'H2'].includes(tag) && hasStock) return { alert: true, lvl: 'H1', what: 'Predaj 50 % akcií a kúp zlato', why: `Ratio ${nf(r)} je nad H1 (${nf(L.H1)}).` };
+  if (r > L.H1 && (!['H1', 'H2'].includes(tag) || (tag === 'H1' && h.etfNew > 0)) && hasStock) return { alert: true, lvl: 'H1', what: tag === 'H1' ? 'Predaj polovicu ETF kúpených po H1 a kúp zlato' : 'Predaj 50 % akcií a kúp zlato', why: `Ratio ${nf(r)} je nad H1 (${nf(L.H1)}).` };
   if (r <= L.L2 && hasGold) return { alert: true, lvl: 'L2', what: 'Predaj zvyšok zlata a kúp akcie', why: `Ratio ${nf(r)} je na L2 (${nf(L.L2)}) alebo nižšie.` };
-  if (r <= L.L1 && !['L1', 'L2'].includes(tag) && hasGold) return { alert: true, lvl: 'L1', what: 'Predaj 50 % zlata a kúp akcie', why: `Ratio ${nf(r)} je na L1 (${nf(L.L1)}) alebo nižšie.` };
+  if (r <= L.L1 && (!['L1', 'L2'].includes(tag) || (tag === 'L1' && h.ozNew >= 2)) && hasGold) return { alert: true, lvl: 'L1', what: tag === 'L1' ? 'Predaj polovicu mincí kúpených po L1 a kúp akcie' : 'Predaj 50 % zlata a kúp akcie', why: `Ratio ${nf(r)} je na L1 (${nf(L.L1)}) alebo nižšie.` };
   // nič na presun: najbližšie sledované hladiny podľa fázy
   const watch = [];
   if (['', 'L2'].includes(tag)) watch.push(['H1', L.H1]);
@@ -243,12 +245,12 @@ function advice(k, r, h) {
 function howMuch(lvl, h) {
   const v = value(h), q = S.latest?.quotes || {}, fx = v.fx, f = S.cfg.goldSellFactor || 0.984;
   if (lvl === 'H1' || lvl === 'H2') {
-    const n = lvl === 'H2' ? h.etf : h.etf / 2;
+    const n = lvl === 'H2' ? h.etf : (h.lastSwitch?.tag === 'H1' ? h.etfNew : h.etf) / 2; // opakované H1: len z nových ETF
     if (!(n > 0)) return '';
     const e = v.etfPx ? n * v.etfPx : null, coin = q.gold?.price ? q.gold.price / fx * (S.cfg.goldBuyFactor || 1.025) : null;
     return `Predaj <b>${nf(n, 2)} ks ETF</b>${e ? ` (asi ${eur(e)})` : ''}${coin && e ? (Math.floor((e + h.cash) / coin) > 0 ? ` a kúp asi <b>${Math.floor((e + h.cash) / coin)} oz</b> zlata (minca okolo ${eur(coin)})` : `. Na celú 1 oz mincu (okolo ${eur(coin)}) to nestačí, peniaze nechaj ako hotovosť tejto stratégie a dokúp, keď nasporíš`) : ''}.`;
   }
-  const n = lvl === 'L2' ? h.oz : Math.floor(h.oz / 2);
+  const n = lvl === 'L2' ? h.oz : Math.floor((h.lastSwitch?.tag === 'L1' ? h.ozNew : h.oz) / 2); // opakované L1: len z nových mincí
   if (!(n > 0)) return '';
   const e = q.gold?.price ? n * q.gold.price / fx * f : null;
   return `Predaj <b>${nf(n, n % 1 ? 2 : 0)} oz zlata</b>${e ? ` (výkup asi ${eur(e)})` : ''}${e && v.etfPx ? ` a kúp asi <b>${nf(Math.floor((e + h.cash) / v.etfPx), 0)} ks ETF</b>` : ''}.`;
@@ -288,7 +290,7 @@ function kanalCalc() {
     last: h.lastSwitch ? { level: tag, date: h.lastSwitch.date } : null, mix: tag === 'MIX' };
   // Otočenie RSI: živý stav od robota, inak z mesačných dát.
   const t = S.latest?.kanal?.turn || K.rsiTurnMonthly(S.pre, S.history.rows, r);
-  const d = K.decide(ph, r, kn.levels, t, h.n ? { stock: h.etf > 0, gold: h.oz > 0 } : null);
+  const d = K.decide(ph, r, kn.levels, t, h.n ? { stock: h.etf > 0, gold: h.oz > 0, newStock: h.lastSwitch?.tag === 'H1' ? h.etfNew : 0, newGold: h.lastSwitch?.tag === 'L1' ? h.ozNew : 0 } : null);
   S.kn = { ...kn, phase: ph, move: d.move, waiting: d.waiting, turn: t };
 }
 
@@ -325,7 +327,7 @@ function kanalCard() {
   const rsiTxt = `RSI(15) ${nf(kn.rsi, 1)}` + (tu.fireH ? ` · spustená hladina ${tu.fireH.level} (${new Date(tu.fireH.date).toLocaleDateString('sk-SK')}, RSI kleslo pod 65)` : tu.armH ? ' · aktivovaná hladina H (ratio nad H1, RSI 65+): čaká sa na pokles RSI pod 65' : '')
     + (tu.fireL ? ` · spustená hladina ${tu.fireL.level} (${new Date(tu.fireL.date).toLocaleDateString('sk-SK')}, RSI stúplo nad 35)` : tu.armL ? ' · aktivovaná hladina L (ratio na/pod L1, RSI 35 a menej): čaká sa na rast RSI nad 35' : '');
   let what, why, alert = false;
-  if (kn.move) { alert = true; what = K.MOVE_TEXT[kn.move].replace(/^./, c => c.toUpperCase()); why = `RSI sa otočilo (${kn.move[0] === 'H' ? 'z 65+ pod 65' : 'z 35 a menej nad 35'}), keď bolo ratio ${kn.move[0] === 'H' ? 'nad' : 'na alebo pod'} ${kn.move} kanála (${nf(L[kn.move])}). Teraz ${nf(r)}.`; }
+  if (kn.move) { alert = true; const rep = hk.lastSwitch?.tag === kn.move && ['H1', 'L1'].includes(kn.move); what = rep ? (kn.move === 'H1' ? 'Predaj polovicu ETF kúpených po H1 a kúp zlato' : 'Predaj polovicu mincí kúpených po L1 a kúp akcie') : K.MOVE_TEXT[kn.move].replace(/^./, c => c.toUpperCase()); why = `RSI sa otočilo (${kn.move[0] === 'H' ? 'z 65+ pod 65' : 'z 35 a menej nad 35'}), keď bolo ratio ${kn.move[0] === 'H' ? 'nad' : 'na alebo pod'} ${kn.move} kanála (${nf(L[kn.move])}). Teraz ${nf(r)}.`; }
   else if (kn.waiting) { what = `${kn.waiting} dosiahnutá, čakaj na RSI`; why = `Ratio ${nf(r)} je za hladinou ${kn.waiting} kanála (${nf(L[kn.waiting])}). Presun príde, až keď RSI ${kn.waiting[0] === 'H' ? 'bude 65 a viac a potom klesne pod 65' : 'bude 35 a menej a potom stúpne nad 35'}, kým je ratio stále za hladinou ${kn.waiting[1] === '2' ? kn.waiting[0] + '1' : kn.waiting}. Hladinu presunu určí ratio v chvíli otočenia.`; }
   else { what = 'Žiadny presun'; why = 'Ratio je vnútri kanála pre aktuálnu fázu.'; }
   return `

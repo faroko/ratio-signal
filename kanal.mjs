@@ -104,21 +104,23 @@ export function rsiTurnMonthly(pre, rows, curR) {
 }
 
 // Rozhodnutie podľa držby a otočenia RSI. hold = { stock, gold } (čo držíš v tejto stratégii), t = rsiTurn.
-// H2/L2 predávajú všetko, čo držíš. H1/L1 platia raz za cyklus (ph.hf / ph.lf).
+// H2/L2 predávajú všetko, čo držíš. H1/L1 raz za cyklus; znova len pre to, čo pribudlo po predošlom H1/L1.
 // Vráti { move, waiting }: waiting = ratio je za hladinou, ale RSI sa ešte neotočilo.
 export function decide(ph, r, L, t, hold) {
   let move = null, waiting = null;
   const hs = hold ? hold.stock : !ph.hf.H2, hg = hold ? hold.gold : !ph.lf.L2;
   const fH = t?.fireH?.level, fL = t?.fireL?.level;
+  // H1/L1 znova v tom istom cykle len pre to, čo pribudlo po poslednom H1/L1 (hold.newStock = ETF kúpené po H1, hold.newGold = mince kúpené po L1).
+  const h1ok = !ph.hf.H1 || hold?.newStock > 0, l1ok = !ph.lf.L1 || hold?.newGold >= 2;
   if (hs && fH === 'H2') move = 'H2';
-  else if (hs && fH === 'H1' && !ph.hf.H1) move = 'H1';
+  else if (hs && fH === 'H1' && h1ok) move = 'H1';
   else if (hs && r > L.H2) waiting = 'H2';
-  else if (hs && r > L.H1 && !ph.hf.H1) waiting = 'H1';
+  else if (hs && r > L.H1 && h1ok) waiting = 'H1';
   if (!move && !waiting) {
     if (hg && fL === 'L2') move = 'L2';
-    else if (hg && fL === 'L1' && !ph.lf.L1) move = 'L1';
+    else if (hg && fL === 'L1' && l1ok) move = 'L1';
     else if (hg && r <= L.L2) waiting = 'L2';
-    else if (hg && r <= L.L1 && !ph.lf.L1) waiting = 'L1';
+    else if (hg && r <= L.L1 && l1ok) waiting = 'L1';
   }
   return { move, waiting };
 }
