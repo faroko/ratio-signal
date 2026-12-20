@@ -7,17 +7,80 @@
     "spx": {
       "name": "S&P 500",
       "symbol": "^GSPC",
-      "levels": { "L2": 1.43, "L1": 1.69, "M": 2.01, "H1": 2.39, "H2": 2.54 },
-      "etf": { "name": "iShares Core S&P 500 UCITS ETF (Acc)", "isin": "IE00B5BMR087", "ticker": "SXR8", "symbol": "SXR8.DE" }
+      "levels": {
+        "L2": 1.43,
+        "L1": 1.69,
+        "M": 2.01,
+        "H1": 2.39,
+        "H2": 2.54
+      },
+      "etf": {
+        "name": "iShares Core S&P 500 UCITS ETF (Acc)",
+        "isin": "IE00B5BMR087",
+        "ticker": "SXR8",
+        "symbol": "SXR8.DE",
+        "where": "Trade Republic (v EUR), Xetra SXR8"
+      }
     },
     "dow": {
       "name": "Dow Jones",
       "symbol": "^DJI",
-      "levels": { "L2": 12, "L1": 14, "M": 17, "H1": 20, "H2": 22 },
-      "etf": { "name": "iShares Dow Jones Industrial Average UCITS ETF (Acc)", "isin": "IE00B53L4350", "ticker": "SXRU", "symbol": "SXRU.DE" }
+      "levels": {
+        "L2": 12,
+        "L1": 14,
+        "M": 17,
+        "H1": 20,
+        "H2": 22
+      },
+      "etf": {
+        "name": "iShares Dow Jones Industrial Average UCITS ETF (Acc)",
+        "isin": "IE00B53L4350",
+        "ticker": "SXRU",
+        "symbol": "SXRU.DE"
+      }
     }
   },
-  "kanal": { "enabled": true, "name": "Trendový kanál + RSI", "index": "spx" },
+  "kanal": {
+    "enabled": true,
+    "name": "Trendový kanál + RSI",
+    "index": "spx"
+  },
   "goldBuyFactor": 1.025,
-  "goldSellFactor": 0.984
+  "goldSellFactor": 0.984,
+  "broker": {
+    "name": "Trade Republic",
+    "note": "ETF aj zlaté ETC sa kupujú v EUR; mince u predajcu"
+  },
+  "goldEtcs": [
+    {
+      "id": "gzur",
+      "name": "WisdomTree Physical Swiss Gold",
+      "short": "Swiss Gold",
+      "isin": "JE00B588CD74",
+      "ticker": "GZUR",
+      "symbol": "GZUR.DE",
+      "ozPerUnit": 0.0946,
+      "ter": 0.15
+    },
+    {
+      "id": "wgld",
+      "name": "WisdomTree Core Physical Gold",
+      "short": "Core Gold",
+      "isin": "JE00BN2CJ301",
+      "ticker": "WGLD",
+      "symbol": "WGLD.DE",
+      "ozPerUnit": 0.0984,
+      "ter": 0.12
+    },
+    {
+      "id": "xg",
+      "name": "Xetra-Gold",
+      "short": "Xetra-Gold",
+      "isin": "DE000A0S9GB0",
+      "ticker": "4GLD",
+      "symbol": "4GLD.DE",
+      "grams": 1,
+      "legacy": true
+    }
+  ]
 }

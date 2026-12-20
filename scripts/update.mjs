@@ -76,14 +76,16 @@ async function stooq(sym) {
 }
 
 async function getQuotes() {
-  const [spx, dow, eur, sxr8, sxru, xg] = await Promise.all([
+  const etcs = cfg.goldEtcs || [{ id: 'xg', symbol: '4GLD.DE' }];
+  const [spx, dow, eur, sxr8, sxru, ...etcQ] = await Promise.all([
     yahoo(cfg.indices.spx.symbol), yahoo(cfg.indices.dow.symbol), yahoo('EURUSD=X'),
     yahoo(cfg.indices.spx.etf.symbol), yahoo(cfg.indices.dow.etf.symbol),
-    yahoo(cfg.goldEtc?.symbol || '4GLD.DE'), // Xetra-Gold v EUR (1 ks = 1 g)
+    ...etcs.map(e => yahoo(e.symbol).catch(() => null)), // zlaté ETC v EUR (Xetra)
   ]);
+  const etc = Object.fromEntries(etcs.map((e, i) => [e.id, etcQ[i] || null]));
   // Zlato: spotová cena zo Stooq, ak nie je dostupná, tak futures z Yahoo (býva o pár desatín % vyššie).
   const gold = (await stooq('xauusd')) || (await yahoo('GC=F'));
-  return { spx, dow, gold, eur, xg, etf: { spx: sxr8, dow: sxru } };
+  return { spx, dow, gold, eur, xg: etc.xg || null, etc, etf: { spx: sxr8, dow: sxru } };
 }
 
 async function notify(title, message, tags = ['chart_with_upwards_trend'], priority = 4) {
@@ -146,7 +148,7 @@ export async function main() {
     const ratios = { spx: q.spx.price / q.gold.price, dow: q.dow.price / q.gold.price };
     const latest = {
       updated: now.toISOString(),
-      quotes: { spx: q.spx, dow: q.dow, gold: q.gold, eurusd: q.eur, etf: q.etf, xg: q.xg },
+      quotes: { spx: q.spx, dow: q.dow, gold: q.gold, eurusd: q.eur, etf: q.etf, xg: q.xg, etc: q.etc },
       ratios,
     };
     fs.writeFileSync(`${OUT}/latest.json`, JSON.stringify(latest));
