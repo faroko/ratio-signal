@@ -143,7 +143,8 @@ const S = { cfg: null, latest: null, history: null, recent: [], view: 'home', ra
 S.store.trades = S.store.trades || [];
 const save = () => { try { localStorage.setItem(LS, JSON.stringify(S.store)); } catch {} };
 
-const TYPES = { dep: 'Vklad hotovosti', etf_buy: 'Nákup ETF', etf_sell: 'Predaj ETF', au_buy: 'Nákup zlata', au_sell: 'Predaj zlata' };
+const TYPES = { dep: 'Vklad hotovosti', etf_buy: 'Nákup ETF', etf_sell: 'Predaj ETF', au_buy: 'Nákup zlata (mince)', au_sell: 'Predaj zlata (mince)', xg_buy: 'Nákup Xetra-Gold', xg_sell: 'Predaj Xetra-Gold' };
+const GPO = 31.1035; // gramov v trójskej unci; 1 ks Xetra-Gold = 1 g
 const SWITCH = { '': '—', H1: 'H1: 50 % akcií → zlato', H2: 'H2: zvyšok akcií → zlato', L1: 'L1: 50 % zlata → akcie', L2: 'L2: zvyšok zlata → akcie' };
 
 async function getJson(url) { const r = await fetch(url, { cache: 'no-store' }); if (!r.ok) throw new Error(url + ' ' + r.status); return r.json(); }
@@ -187,7 +188,7 @@ const ST = { p: 'Pôvodná', k: 'Kanál + RSI' };
 const dual = () => !!(S.cfg?.kanal && S.store.kanal);
 const mainSt = () => dual() ? 'p' : undefined; // pôvodná stratégia: pri vypnutom kanáli všetky obchody
 function holdings(until, st) {
-  const h = { invested: 0, cash: 0, etf: 0, oz: 0, etfCost: 0, auCost: 0, lastSwitch: null, n: 0, etfNew: 0, ozNew: 0, lastH1: false, lastL1: false, etfLots: [] };
+  const h = { invested: 0, cash: 0, etf: 0, oz: 0, etfCost: 0, auCost: 0, lastSwitch: null, n: 0, etfNew: 0, ozNew: 0, lastH1: false, lastL1: false, etfLots: [], xg: 0, xgCost: 0, xgNew: 0, xgLots: [] };
   const tr = [...S.store.trades].sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id);
   for (const t of tr) {
     if (until != null && dayT(t.date) > until) break;
@@ -202,34 +203,41 @@ function holdings(until, st) {
     if (t.type === 'au_sell') { if (h.oz > 0) h.auCost *= Math.max(0, 1 - q / h.oz); h.oz -= q; h.cash += s; }
     if (t.type === 'etf_buy') h.etfNew += q;
     if (t.type === 'au_buy') h.ozNew += q;
-    if (t.sw) { h.lastSwitch = { tag: t.sw, date: t.date }; h.etfNew = 0; h.ozNew = 0; } // nadobudnuté po poslednom presune
+    if (t.type === 'xg_buy') { h.xg += q; h.xgCost += s; h.cash -= s; h.xgNew += q; h.xgLots.push({ d: t.date, q }); }
+    if (t.type === 'xg_sell') { if (h.xg > 0) h.xgCost *= Math.max(0, 1 - q / h.xg); h.xg -= q; h.cash += s; let left = q; for (const l of h.xgLots) { const x = Math.min(l.q, left); l.q -= x; left -= x; if (left <= 1e-9) break; } h.xgLots = h.xgLots.filter(l => l.q > 1e-9); }
+    if (t.sw) { h.lastSwitch = { tag: t.sw, date: t.date }; h.etfNew = 0; h.ozNew = 0; h.xgNew = 0; } // nadobudnuté po poslednom presune
     if (h.cash < -0.005) { h.invested -= h.cash; h.cash = 0; } // nákup bez zapísaného vkladu = vlastné peniaze
   }
   // Daň SR: predaj cenných papierov je oslobodený po viac ako 1 roku držby. Koľko ETF je dnes „starších ako rok“ (FIFO).
   const yAgo = new Date(); yAgo.setFullYear(yAgo.getFullYear() - 1); const lim = yAgo.toISOString().slice(0, 10);
   h.etfAged = h.etfLots.filter(l => l.d < lim).reduce((a, l) => a + l.q, 0);
   h.etfNextAged = h.etfLots.find(l => l.d >= lim)?.d || null; // najbližší kus, ktorý ešte nemá rok
+  h.xgAged = h.xgLots.filter(l => l.d < lim).reduce((a, l) => a + l.q, 0);
+  h.xgNextAged = h.xgLots.find(l => l.d >= lim)?.d || null;
+  // Zlato spolu v unciach (mince + Xetra-Gold); berie sa ako jedno zlato.
+  h.au = h.oz + h.xg / GPO; h.auNew = h.ozNew + h.xgNew / GPO;
+  h.goldNewOk = h.ozNew >= 2 || h.xgNew >= 1 || h.cash >= CASH_MIN; // je čo predať pri opakovanom L1
   return h;
 }
 
 // Fáza cyklu: podľa posledného zapísaného presunu; bez presunu podľa toho, čo držíš.
 function effTag(h) {
   if (h.lastSwitch) return h.lastSwitch.tag;
-  if (h.oz > 0 && h.etf <= 0) return 'H2';
-  if (h.oz > 0 && h.etf > 0) return 'MIX';
+  if (h.au > 0 && h.etf <= 0) return 'H2';
+  if (h.au > 0 && h.etf > 0) return 'MIX';
   return '';
 }
 
 const CASH_MIN = 50; // menej odložených € neberieme ako zlato na presun (zvyšky po nákupoch)
 function advice(k, r, h) {
   const L = S.cfg.indices[k].levels, tag = effTag(h);
-  const hasGold = h.oz > 0 || h.cash >= CASH_MIN || h.n === 0; // odložené peniaze na mince patria k zlatu
+  const hasGold = h.au > 0 || h.cash >= CASH_MIN || h.n === 0; // odložené peniaze na mince patria k zlatu
   const hasStock = h.etf > 0 || h.n === 0;
   // H2/L2 predávajú všetko, čo držíš (aj ETF kúpené po H2 a mince nasporené po L2).
   if (r > L.H2 && hasStock) return { alert: true, lvl: 'H2', what: 'Predaj zvyšok akcií a kúp zlato', why: `Ratio ${nf(r)} je nad H2 (${nf(L.H2)}).` };
   if (r > L.H1 && (!['H1', 'H2'].includes(tag) || (tag === 'H1' && h.etfNew > 0)) && hasStock) return { alert: true, lvl: 'H1', what: tag === 'H1' ? 'Predaj polovicu ETF kúpených po H1 a kúp zlato' : 'Predaj 50 % akcií a kúp zlato', why: `Ratio ${nf(r)} je nad H1 (${nf(L.H1)}).` };
   if (r <= L.L2 && hasGold) return { alert: true, lvl: 'L2', what: 'Predaj zvyšok zlata a kúp akcie', why: `Ratio ${nf(r)} je na L2 (${nf(L.L2)}) alebo nižšie.` };
-  if (r <= L.L1 && (!['L1', 'L2'].includes(tag) || (tag === 'L1' && (h.ozNew >= 2 || h.cash >= CASH_MIN))) && hasGold) return { alert: true, lvl: 'L1', what: tag === 'L1' ? 'Predaj polovicu mincí kúpených po L1 (a polovicu odložených peňazí) a kúp akcie' : 'Predaj 50 % zlata a kúp akcie', why: `Ratio ${nf(r)} je na L1 (${nf(L.L1)}) alebo nižšie.` };
+  if (r <= L.L1 && (!['L1', 'L2'].includes(tag) || (tag === 'L1' && h.goldNewOk)) && hasGold) return { alert: true, lvl: 'L1', what: tag === 'L1' ? 'Predaj polovicu zlata kúpeného po L1 (a polovicu odložených peňazí) a kúp akcie' : 'Predaj 50 % zlata a kúp akcie', why: `Ratio ${nf(r)} je na L1 (${nf(L.L1)}) alebo nižšie.` };
   // nič na presun: najbližšie sledované hladiny podľa fázy
   const watch = [];
   if (['', 'L2'].includes(tag)) watch.push(['H1', L.H1]);
@@ -256,18 +264,29 @@ function howMuch(lvl, h) {
     const n = Math.min(want, h.etfAged), wait = want - n;
     const nxt = h.etfNextAged ? new Date(Date.parse(h.etfNextAged) + 366 * DAY).toLocaleDateString('sk-SK') : null;
     const taxNote = wait > 0.005 ? ` <span class="muted">Daň: z ${nf(want, 2)} ks je viac ako rok držaných len ${nf(n, 2)} ks, zvyšok ${nf(wait, 2)} ks teraz nepredávaj${nxt ? ` (ďalšie kusy dovŕšia rok ${nxt})` : ''}.</span>` : '';
-    const e = v.etfPx ? n * v.etfPx : null, coin = q.gold?.price ? q.gold.price / fx * (S.cfg.goldBuyFactor || 1.025) : null;
+    const e = v.etfPx ? n * v.etfPx : null, xgB = v.xgPx ? v.xgPx * 1.001 : null;
     if (!(n > 0)) return wait > 0 ? `Teraz nepredávaj nič: žiadne ETF nie je držané viac ako rok, predaj by bol zdanený.${nxt ? ` Prvé kusy dovŕšia rok ${nxt}.` : ''}` : '';
-    return `Predaj <b>${nf(n, 2)} ks ETF</b>${e ? ` (asi ${eur(e)})` : ''}${coin && e ? (Math.floor((e + h.cash) / coin) > 0 ? ` a kúp asi <b>${Math.floor((e + h.cash) / coin)} oz</b> zlata (minca okolo ${eur(coin)})` : `. Na celú 1 oz mincu (okolo ${eur(coin)}) to nestačí, peniaze nechaj ako hotovosť tejto stratégie a dokúp, keď nasporíš`) : ''}.` + taxNote;
+    return `Predaj <b>${nf(n, 2)} ks ETF</b>${e ? ` (asi ${eur(e)})` : ''}${xgB && e ? ` a kúp asi <b>${nf(Math.floor((e + h.cash) / xgB), 0)} ks Xetra-Gold</b> (1 ks = 1 g, okolo ${eur(xgB, 2)})` : ''}.` + taxNote;
   }
-  // L1: polovica mincí (nadol, mincu nedelíme) + polovica odložených peňazí na mince; L2: všetko. Opakované L1: len mince kúpené po L1.
-  const n = lvl === 'L2' ? h.oz : Math.floor((h.lastSwitch?.tag === 'L1' ? h.ozNew : h.oz) / 2);
+  // L1: polovica zlata (mince + Xetra-Gold spolu), L2: všetko. Opakované L1: polovica zlata kúpeného po L1.
+  // Najprv Xetra-Gold držané viac ako rok (bez dane), potom celé mince; mladšie Xetra-Gold sa nepredáva.
+  const want = lvl === 'L2' ? h.au : (h.lastSwitch?.tag === 'L1' ? h.auNew : h.au) / 2; // v unciach
+  const xgN = Math.min(Math.floor(want * GPO + 1e-6), Math.floor(h.xgAged + 1e-6)); // ks (g)
+  let rest = want - xgN / GPO;
+  const coins = lvl === 'L2' ? h.oz : Math.min(h.oz, Math.floor(rest + 1e-6));
+  rest = Math.max(0, rest - coins);
+  const young = Math.min(Math.round(rest * GPO), Math.round(h.xg - h.xgAged));
   const c = h.cash >= CASH_MIN ? (lvl === 'L2' ? h.cash : h.cash / 2) : 0;
-  if (!(n > 0) && !(c > 0)) return '';
-  const e = n > 0 && q.gold?.price ? n * q.gold.price / fx * f : (n > 0 ? null : 0);
-  const buy = e != null && v.etfPx ? ` a kúp asi <b>${nf(Math.floor((e + c) / v.etfPx), 0)} ks ETF</b>` : '';
-  const cashTxt = c > 0 ? `${n > 0 ? ', pridaj' : 'Daj'} <b>${eur(c)}</b> z odložených peňazí na mince${lvl === 'L1' ? ' (polovicu)' : ''}` : '';
-  return (n > 0 ? `Predaj <b>${nf(n, n % 1 ? 2 : 0)} oz zlata</b>${e ? ` (výkup asi ${eur(e)})` : ''}` : (lvl === 'L1' ? 'Mince nepredávaj (jedna minca sa nedelí). ' : '')) + cashTxt + buy + '.';
+  const xgV = v.xgPx ? xgN * v.xgPx : 0, coinV = q.gold?.price ? coins * q.gold.price / fx * f : 0;
+  const parts = [];
+  if (xgN > 0) parts.push(`<b>${nf(xgN, 0)} ks Xetra-Gold</b>${xgV ? ` (asi ${eur(xgV)})` : ''}`);
+  if (coins > 0) parts.push(`<b>${nf(coins, coins % 1 ? 2 : 0)} oz mincí</b>${coinV ? ` (výkup asi ${eur(coinV)})` : ''}`);
+  const nxt = h.xgNextAged ? new Date(Date.parse(h.xgNextAged) + 366 * DAY).toLocaleDateString('sk-SK') : null;
+  const taxNote = young > 0 ? ` <span class="muted">Daň: ${nf(young, 0)} ks Xetra-Gold je držaných menej ako rok, teraz ich nepredávaj${nxt ? ` (ďalšie kusy dovŕšia rok ${nxt})` : ''}.</span>` : '';
+  if (!parts.length && !(c > 0)) return young > 0 ? 'Teraz nepredávaj nič: Xetra-Gold nie je držané viac ako rok a celá minca na predaj nie je.' + taxNote : '';
+  const buy = v.etfPx ? ` a kúp asi <b>${nf(Math.floor((xgV + coinV + c) / v.etfPx), 0)} ks ETF</b>` : '';
+  const cashTxt = c > 0 ? `${parts.length ? ', pridaj' : 'Daj'} <b>${eur(c)}</b> z odložených peňazí${lvl === 'L1' ? ' (polovicu)' : ''}` : '';
+  return (parts.length ? 'Predaj ' + parts.join(' a ') : '') + cashTxt + buy + '.' + taxNote;
 }
 
 function phaseText(h, k) {
@@ -282,15 +301,26 @@ function phaseText(h, k) {
   }
 }
 
+function goldTxt(h) { // mince a Xetra-Gold
+  const a = [];
+  if (h.oz > 0 || !(h.xg > 0)) a.push(nf(h.oz, h.oz % 1 ? 2 : 0) + ' oz');
+  if (h.xg > 0) a.push(nf(h.xg, 0) + ' g XG');
+  return a.join(' + ');
+}
 function value(h) {
   const q = S.latest?.quotes || {}, f = S.cfg.goldSellFactor || 0.984;
   const fx = q.eurusd?.price || 1.07, gUsd = q.gold?.price;
   const etfPx = q.etf?.[S.idx]?.price ?? null;
   const etfV = etfPx != null ? h.etf * etfPx : null;
-  const auSpot = gUsd ? h.oz * gUsd / fx : null;
-  const auSell = auSpot != null ? auSpot * f : null;
+  // Xetra-Gold: cena z Xetry, inak spot / 31,1 g (1 ks = 1 g zlata).
+  const xgPx = q.xg?.price ?? (gUsd ? gUsd / fx / GPO : null);
+  const xgV = xgPx != null ? h.xg * xgPx : null;
+  const coinSpot = gUsd ? h.oz * gUsd / fx : null;
+  const auSpot = coinSpot != null ? coinSpot + (gUsd ? h.xg * gUsd / fx / GPO : 0) : null;
+  const coinSell = coinSpot != null ? coinSpot * f : null;
+  const auSell = coinSell != null || xgV != null ? (coinSell ?? 0) + (xgV ?? 0) : null;
   const total = (etfV ?? 0) + (auSell ?? 0) + h.cash;
-  return { etfPx, etfV, auSpot, auSell, total, fx };
+  return { etfPx, etfV, auSpot, auSell, coinSell, xgPx, xgV, total, fx };
 }
 
 // ---------- druhá stratégia: trendový kanál + RSI (kanal.mjs) ----------
@@ -299,12 +329,12 @@ function kanalCalc() {
   const K = S.K, r = S.latest?.ratios?.spx;
   const kn = K.kanalNow(S.pre, S.history.rows, r);
   // Fáza podľa tvojich zapísaných presunov v časti Kanál + RSI. Bez presunu: zlato bez akcií = H2, inak všetko v akciách.
-  const h = holdings(undefined, 'k'), tag = h.lastSwitch?.tag || (h.oz > 0 && h.etf <= 0 ? 'H2' : h.oz > 0 && h.etf > 0 ? 'MIX' : 'L2');
+  const h = holdings(undefined, 'k'), tag = h.lastSwitch?.tag || (h.au > 0 && h.etf <= 0 ? 'H2' : h.au > 0 && h.etf > 0 ? 'MIX' : 'L2');
   const ph = { hf: { H1: ['H1', 'H2'].includes(tag), H2: tag === 'H2' }, lf: { L1: ['L1', 'L2'].includes(tag), L2: tag === 'L2' }, wait: {},
     last: h.lastSwitch ? { level: tag, date: h.lastSwitch.date } : null, mix: tag === 'MIX' };
   // Otočenie RSI: živý stav od robota, inak z mesačných dát.
   const t = S.latest?.kanal?.turn || K.rsiTurnMonthly(S.pre, S.history.rows, r);
-  const d = K.decide(ph, r, kn.levels, t, h.n ? { stock: h.etf > 0, gold: h.oz > 0, newStock: h.lastSwitch?.tag === 'H1' ? h.etfNew : 0, newGold: h.lastSwitch?.tag === 'L1' ? h.ozNew : 0, cash: h.cash >= CASH_MIN } : null);
+  const d = K.decide(ph, r, kn.levels, t, h.n ? { stock: h.etf > 0, gold: h.au > 0, newStock: h.lastSwitch?.tag === 'H1' ? h.etfNew : 0, newGold: h.lastSwitch?.tag === 'L1' && h.goldNewOk ? 2 : 0, cash: h.cash >= CASH_MIN } : null);
   S.kn = { ...kn, phase: ph, move: d.move, waiting: d.waiting, turn: t };
 }
 
@@ -377,13 +407,13 @@ function kanalCard() {
     ${kn.move ? `<div class="small muted" style="margin-top:4px">Po obchode ho zapíš v Portfóliu so stratégiou Kanál + RSI a presunom ${kn.move}.</div>` : ''}
     <div class="small" style="margin-top:6px"><span class="pill ${ph.cls}">${ph.name}</span></div>
     <div class="small muted" style="margin-top:4px">${ph.next}</div>
-    <div class="small muted" style="margin-top:4px">Mesačný vklad podľa kanála: ${r <= L.M ? 'do akcií (ETF)' : 'na sporenie 1 oz zlata'} (M ${nf(L.M)}). Fáza sa určuje z presunov, ktoré zapíšeš v Portfóliu pod stratégiou Kanál + RSI.</div>
+    <div class="small muted" style="margin-top:4px">Mesačný vklad podľa kanála: ${r <= L.M ? 'do akcií (ETF)' : 'do zlata (Xetra-Gold)'} (M ${nf(L.M)}). Fáza sa určuje z presunov, ktoré zapíšeš v Portfóliu pod stratégiou Kanál + RSI.</div>
   </div>
   <div class="card">
     <h2>Portfólio (kanál + RSI)</h2>
     <table>
       <tr><td>ETF ${esc(S.cfg.indices.spx.etf.ticker)}</td><td class="num">${nf(hk.etf, 2)} ks</td><td class="num">${vk.etfV != null ? eur(vk.etfV) : '—'}</td></tr>
-      <tr><td>Zlato</td><td class="num">${nf(hk.oz, 2)} oz</td><td class="num">${eur(vk.auSell)}</td></tr>
+      <tr><td>Zlato</td><td class="num">${goldTxt(hk)}</td><td class="num">${eur(vk.auSell)}</td></tr>
       <tr><td>Hotovosť (sporenie)</td><td></td><td class="num">${eur(hk.cash)}</td></tr>
       <tr><th>Hodnota spolu</th><td></td><th class="num">${eur(vk.total)}</th></tr>
       <tr><td>Zisk</td><td class="num">${hk.invested ? nf((vk.total / hk.invested - 1) * 100, 1) + ' %' : '—'}</td><td class="num">${hk.invested ? eur(vk.total - hk.invested) : '—'}</td></tr>
@@ -421,7 +451,7 @@ function renderHome() {
   const ix = S.cfg.indices[k], L = ix.levels, r = S.latest.ratios[k];
   const h = holdings(undefined, mainSt()), a = advice(k, r, h), ph = phaseText(h, k), v = value(h);
   const amt = a.alert ? howMuch(a.lvl, h) : '';
-  const contrib = r <= L.M ? '<span class="pill p-stock">do akcií (ETF)</span>' : '<span class="pill p-gold">na sporenie 1 oz zlata</span>';
+  const contrib = r <= L.M ? '<span class="pill p-stock">do akcií (ETF)</span>' : '<span class="pill p-gold">do zlata (Xetra-Gold)</span>';
   const ro = S.latest.ratios[other], Lo = S.cfg.indices[other].levels;
   const q = S.latest.quotes;
   const stale = S.latest.updated && (Date.now() - Date.parse(S.latest.updated) > 12 * 3600e3) && [1, 2, 3, 4, 5].includes(new Date().getDay());
@@ -456,7 +486,7 @@ function renderHome() {
     <h2>Portfólio${dual() ? ' (pôvodná)' : ''}</h2>
     <table>
       <tr><td>ETF ${esc(ix.etf.ticker)}</td><td class="num">${nf(h.etf, 2)} ks</td><td class="num">${v.etfV != null ? eur(v.etfV) : '—'}</td></tr>
-      <tr><td>Zlato</td><td class="num">${nf(h.oz, 2)} oz</td><td class="num">${eur(v.auSell)}</td></tr>
+      <tr><td>Zlato</td><td class="num">${goldTxt(h)}</td><td class="num">${eur(v.auSell)}</td></tr>
       <tr><td>Hotovosť (sporenie)</td><td></td><td class="num">${eur(h.cash)}</td></tr>
       <tr><th>Hodnota spolu</th><td></td><th class="num">${eur(v.total)}</th></tr>
       <tr><td>Vložené spolu</td><td></td><td class="num">${eur(h.invested)}</td></tr>
@@ -657,9 +687,9 @@ function portSeries(st) {
   for (const t of times) {
     const h = holdings(t, st), p = pricesAt(t);
     const day = tr.filter(x => dayT(x.date) === t);
-    for (const x of tr) if (dayT(x.date) <= t && x.qty > 0) { if (x.type.startsWith('etf')) lastEtf = x.sum / x.qty; if (x.type.startsWith('au')) lastAu = x.sum / x.qty / ((x.type === 'au_buy' ? S.cfg.goldBuyFactor : f) || 1); }
+    for (const x of tr) if (dayT(x.date) <= t && x.qty > 0) { if (x.type.startsWith('etf')) lastEtf = x.sum / x.qty; if (x.type.startsWith('au')) lastAu = x.sum / x.qty / ((x.type === 'au_buy' ? S.cfg.goldBuyFactor : f) || 1); if (x.type.startsWith('xg')) lastAu = x.sum / x.qty * GPO; }
     const etfPx = p.etf || lastEtf, auEur = p.gold && p.fx ? p.gold / p.fx : lastAu;
-    const etfV = h.etf * (etfPx || 0), auV = h.oz * (auEur || 0) * f;
+    const etfV = h.etf * (etfPx || 0), auV = h.oz * (auEur || 0) * f + h.xg * (auEur || 0) / GPO;
     out.push({ t, value: etfV + auV + h.cash, inv: h.invested, etfV, auV, cash: h.cash, h, trades: day });
   }
   // Teraz: aktuálne ceny.
@@ -673,7 +703,7 @@ function portChart(box, legend, st) {
   if (!ps) { [...box.querySelectorAll('svg,p')].forEach(n => n.remove()); box.insertAdjacentHTML('beforeend', '<p class="muted small">Graf sa zobrazí po zapísaní prvého obchodu v Portfóliu.</p>'); legend.innerHTML = ''; return; }
   const ix = S.cfg.indices[S.idx], unit = t => t.qty > 0 ? ` · ${eur(t.sum / t.qty, 2)}/${t.type.startsWith('au') ? 'oz' : 'ks'}` : '';
   const val = ps.map(p => [p.t, p.value]), inv = ps.map(p => [p.t, p.inv]);
-  const mcol = { dep: '#66706a', etf_buy: '#0f766e', etf_sell: '#0f766e', au_buy: '#b7791f', au_sell: '#b7791f' };
+  const mcol = { dep: '#66706a', etf_buy: '#0f766e', etf_sell: '#0f766e', au_buy: '#b7791f', au_sell: '#b7791f', xg_buy: '#b7791f', xg_sell: '#b7791f' };
   const markers = ps.flatMap(p => p.trades.length ? [{ t: p.t, v: p.inv, color: mcol[p.trades[p.trades.length - 1].type] }] : []);
   // Pri dvoch stratégiách v pohľade Spolu aj čiary jednotlivých častí.
   const parts = !st && dual() ? ['p', 'k'].map(x => { const q = portSeries(x); return q ? { x, pts: ps.map(p => [p.t, valAt(q, p.t)]) } : null; }).filter(Boolean) : [];
@@ -701,14 +731,14 @@ function renderPort() {
   const today = new Date().toISOString().slice(0, 10);
   const tr = [...S.store.trades].filter(t => !st || stOf(t) === st).sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id);
   const pz = (a, b) => b ? `<span class="${a - b >= 0 ? 'pos' : 'neg'}">${a - b >= 0 ? '+' : ''}${eur(a - b)} (${nf((a / b - 1) * 100, 1)} %)</span>` : '—';
-  const auNowOz = v.auSell != null && h.oz > 0 ? v.auSell / h.oz : (S.latest?.quotes?.gold?.price ? S.latest.quotes.gold.price / v.fx * (S.cfg.goldSellFactor || 0.984) : null);
+  const auNowOz = v.coinSell != null && h.oz > 0 ? v.coinSell / h.oz : (S.latest?.quotes?.gold?.price ? S.latest.quotes.gold.price / v.fx * (S.cfg.goldSellFactor || 0.984) : null);
   const unitP = t => t.qty > 0 ? `<br><span class="small muted">${eur(t.sum / t.qty, 2)}/${t.type.startsWith('au') ? 'oz' : 'ks'}</span>` : '';
   $('#v-port').innerHTML = `
   ${D ? `<div class="card">
     <div class="seg" id="segP">${[['all', 'Spolu'], ['p', 'Pôvodná'], ['k', 'Kanál + RSI']].map(([x, n]) => `<button data-p="${x}" class="${x === pst ? 'on' : ''}">${n}</button>`).join('')}</div>
     <table>
       <tr><th>Stratégia</th><th class="num">ETF</th><th class="num">Zlato</th><th class="num">Hodnota</th><th class="num">Podiel</th></tr>
-      ${split.map(o => `<tr><td>${ST[o.x]}</td><td class="num">${nf(o.h.etf, 2)} ks</td><td class="num">${nf(o.h.oz, 2)} oz</td><td class="num">${eur(o.v.total)}</td><td class="num">${tot ? nf(o.v.total / tot * 100, 0) + ' %' : '—'}</td></tr>`).join('')}
+      ${split.map(o => `<tr><td>${ST[o.x]}</td><td class="num">${nf(o.h.etf, 2)} ks</td><td class="num">${goldTxt(o.h)}</td><td class="num">${eur(o.v.total)}</td><td class="num">${tot ? nf(o.v.total / tot * 100, 0) + ' %' : '—'}</td></tr>`).join('')}
     </table>
     <div class="small muted" style="margin-top:6px">Pri presune predávaš a nakupuješ len z časti tej stratégie, ktorej prišiel signál.</div>
   </div>` : ''}
@@ -741,13 +771,15 @@ function renderPort() {
   <div class="card">
     <h2>Zlato</h2>
     <div class="kv">
-      <span>Množstvo</span><span>${nf(h.oz, 2)} oz</span>
-      <span>Priemerná vstupná cena</span><span>${h.oz > 0 ? eur(h.auCost / h.oz, 0) + '/oz' : '—'}</span>
+      <span>Množstvo</span><span>${goldTxt(h)}${h.xg > 0 ? ` (spolu ${nf(h.au, 2)} oz)` : ''}</span>
+      <span>Priemerná vstupná cena</span><span>${h.au > 0 ? eur((h.auCost + h.xgCost) / h.au, 0) + '/oz' : '—'}</span>
+      ${h.xg > 0 ? `<span>Xetra-Gold teraz</span><span>${v.xgPx ? eur(v.xgPx, 2) + '/ks (1 g)' : '—'}${S.latest?.quotes?.xg ? '' : ' odhad zo spotu'}</span>
+      <span>Xetra-Gold držané nad 1 rok</span><span>${nf(h.xgAged, 0)} z ${nf(h.xg, 0)} ks</span>` : ''}
       <span>Výkupná cena teraz</span><span>${auNowOz ? eur(auNowOz, 0) + '/oz' : '—'}</span>
       <span>Spot teraz</span><span>${S.latest?.quotes?.gold?.price ? eur(S.latest.quotes.gold.price / v.fx, 0) + '/oz' : '—'}</span>
-      <span>Nakúpené za</span><span>${eur(h.auCost)}</span>
+      <span>Nakúpené za</span><span>${eur(h.auCost + h.xgCost)}</span>
       <span>Hodnota teraz (výkup)</span><span>${eur(v.auSell)}</span>
-      <span>Zisk</span><span>${h.auCost ? pz(v.auSell, h.auCost) : '—'}</span>
+      <span>Zisk</span><span>${h.auCost + h.xgCost ? pz(v.auSell, h.auCost + h.xgCost) : '—'}</span>
     </div>
   </div>
   <div class="card">
@@ -755,7 +787,7 @@ function renderPort() {
     <form class="grid" id="f">
       <label>Dátum<input type="date" name="date" value="${today}" required></label>
       <label>Typ<select name="type">${Object.entries(TYPES).map(([k, n]) => `<option value="${k}">${n}</option>`).join('')}</select></label>
-      <label>Množstvo (ks / oz)<input name="qty" inputmode="decimal" placeholder="napr. 1"></label>
+      <label>Množstvo (ks ETF, oz mincí, ks Xetra-Gold = g)<input name="qty" inputmode="decimal" placeholder="napr. 1"></label>
       <label>Suma v € (s poplatkami)<input name="sum" inputmode="decimal" required placeholder="napr. 500"></label>
       ${D ? `<label class="full">Stratégia<select name="st">${Object.entries(ST).map(([x, n]) => `<option value="${x}" ${x === (st || 'p') ? 'selected' : ''}>${n}</option>`).join('')}</select></label>` : ''}
       <label class="full">Presun podľa hladiny<select name="sw">${Object.entries(SWITCH).map(([k, n]) => `<option value="${k}">${n}</option>`).join('')}</select></label>
@@ -822,7 +854,7 @@ function renderStrat() {
   const zones = [
     { t: r => r > L.H2, lv: `nad ${lf(L.H2)}`, n: 'H2', a: `Predaj zvyšok akcií (${et}) a kúp zlato`, p: '100 % zlato', c: 'p-gold' },
     { t: r => r > L.H1, lv: `nad ${lf(L.H1)}`, n: 'H1', a: `Predaj 50 % akcií (${et}) a kúp zlato`, p: '50 / 50', c: 'p-gold' },
-    { t: r => r > L.M, lv: `${lf(L.M)} – ${lf(L.H1)}`, n: '', a: 'Žiadny presun. Mesačný vklad sporiť na 1 oz zlata', p: 'drž', c: '' },
+    { t: r => r > L.M, lv: `${lf(L.M)} – ${lf(L.H1)}`, n: '', a: 'Žiadny presun. Mesačný vklad do zlata (Xetra-Gold)', p: 'drž', c: '' },
     { t: r => r > L.L1, lv: `${lf(L.L1)} – ${lf(L.M)}`, n: '', a: `Žiadny presun. Mesačný vklad do ETF ${et}`, p: 'drž', c: '' },
     { t: r => r > L.L2, lv: `${lf(L.L1)} a menej`, n: 'L1', a: `Predaj 50 % zlata a kúp ETF ${et}`, p: '50 / 50', c: 'p-stock' },
     { t: () => true, lv: `${lf(L.L2)} a menej`, n: 'L2', a: `Predaj zvyšok zlata a kúp ETF ${et}`, p: '100 % akcie', c: 'p-stock' }
@@ -846,7 +878,7 @@ function renderStrat() {
     <h2>Mesačný vklad (prvý obchodný deň)</h2>
     <ul class="rules">
       <li>Ratio <b>${lf(L.M)} a menej</b> → celý vklad do ETF ${et}.</li>
-      <li>Ratio <b>nad ${lf(L.M)}</b> → vklad odložiť na zlato. Mincu 1 oz kúp, keď nasporíš na celú uncu.</li>
+      <li>Ratio <b>nad ${lf(L.M)}</b> → vklad do zlata: Xetra-Gold (1 ks = 1 g). Mince a Xetra-Gold sa rátajú spolu ako jedno zlato; pri predaji ide najprv Xetra-Gold držané viac ako rok, potom mince.</li>
       <li>O vklade rozhoduje ratio v deň vkladu. Pohyb počas mesiaca na vklad nemá vplyv.</li>
     </ul>
   </div>
