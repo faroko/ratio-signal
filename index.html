@@ -187,7 +187,7 @@ const ST = { p: 'Pôvodná', k: 'Kanál + RSI' };
 const dual = () => !!(S.cfg?.kanal && S.store.kanal);
 const mainSt = () => dual() ? 'p' : undefined; // pôvodná stratégia: pri vypnutom kanáli všetky obchody
 function holdings(until, st) {
-  const h = { invested: 0, cash: 0, etf: 0, oz: 0, etfCost: 0, auCost: 0, lastSwitch: null, n: 0, etfNew: 0, ozNew: 0, lastH1: false, lastL1: false };
+  const h = { invested: 0, cash: 0, etf: 0, oz: 0, etfCost: 0, auCost: 0, lastSwitch: null, n: 0, etfNew: 0, ozNew: 0, lastH1: false, lastL1: false, etfLots: [] };
   const tr = [...S.store.trades].sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id);
   for (const t of tr) {
     if (until != null && dayT(t.date) > until) break;
@@ -195,7 +195,8 @@ function holdings(until, st) {
     h.n++;
     const q = +t.qty || 0, s = +t.sum || 0;
     if (t.type === 'dep') { h.invested += s; h.cash += s; }
-    if (t.type === 'etf_buy') { h.etf += q; h.etfCost += s; h.cash -= s; }
+    if (t.type === 'etf_buy') { h.etf += q; h.etfCost += s; h.cash -= s; h.etfLots.push({ d: t.date, q }); }
+    if (t.type === 'etf_sell') { let left = q; for (const l of h.etfLots) { const x = Math.min(l.q, left); l.q -= x; left -= x; if (left <= 1e-9) break; } h.etfLots = h.etfLots.filter(l => l.q > 1e-9); } // FIFO: najstaršie prvé
     if (t.type === 'etf_sell') { if (h.etf > 0) h.etfCost *= Math.max(0, 1 - q / h.etf); h.etf -= q; h.cash += s; }
     if (t.type === 'au_buy') { h.oz += q; h.auCost += s; h.cash -= s; }
     if (t.type === 'au_sell') { if (h.oz > 0) h.auCost *= Math.max(0, 1 - q / h.oz); h.oz -= q; h.cash += s; }
@@ -204,6 +205,10 @@ function holdings(until, st) {
     if (t.sw) { h.lastSwitch = { tag: t.sw, date: t.date }; h.etfNew = 0; h.ozNew = 0; } // nadobudnuté po poslednom presune
     if (h.cash < -0.005) { h.invested -= h.cash; h.cash = 0; } // nákup bez zapísaného vkladu = vlastné peniaze
   }
+  // Daň SR: predaj cenných papierov je oslobodený po viac ako 1 roku držby. Koľko ETF je dnes „starších ako rok“ (FIFO).
+  const yAgo = new Date(); yAgo.setFullYear(yAgo.getFullYear() - 1); const lim = yAgo.toISOString().slice(0, 10);
+  h.etfAged = h.etfLots.filter(l => l.d < lim).reduce((a, l) => a + l.q, 0);
+  h.etfNextAged = h.etfLots.find(l => l.d >= lim)?.d || null; // najbližší kus, ktorý ešte nemá rok
   return h;
 }
 
@@ -246,10 +251,14 @@ function advice(k, r, h) {
 function howMuch(lvl, h) {
   const v = value(h), q = S.latest?.quotes || {}, fx = v.fx, f = S.cfg.goldSellFactor || 0.984;
   if (lvl === 'H1' || lvl === 'H2') {
-    const n = lvl === 'H2' ? h.etf : (h.lastSwitch?.tag === 'H1' ? h.etfNew : h.etf) / 2; // opakované H1: len z nových ETF
-    if (!(n > 0)) return '';
+    const want = lvl === 'H2' ? h.etf : (h.lastSwitch?.tag === 'H1' ? h.etfNew : h.etf) / 2; // opakované H1: len z nových ETF
+    // Predávame len kusy držané viac ako rok (bez dane); najstaršie idú prvé.
+    const n = Math.min(want, h.etfAged), wait = want - n;
+    const nxt = h.etfNextAged ? new Date(Date.parse(h.etfNextAged) + 366 * DAY).toLocaleDateString('sk-SK') : null;
+    const taxNote = wait > 0.005 ? ` <span class="muted">Daň: z ${nf(want, 2)} ks je viac ako rok držaných len ${nf(n, 2)} ks, zvyšok ${nf(wait, 2)} ks teraz nepredávaj${nxt ? ` (ďalšie kusy dovŕšia rok ${nxt})` : ''}.</span>` : '';
     const e = v.etfPx ? n * v.etfPx : null, coin = q.gold?.price ? q.gold.price / fx * (S.cfg.goldBuyFactor || 1.025) : null;
-    return `Predaj <b>${nf(n, 2)} ks ETF</b>${e ? ` (asi ${eur(e)})` : ''}${coin && e ? (Math.floor((e + h.cash) / coin) > 0 ? ` a kúp asi <b>${Math.floor((e + h.cash) / coin)} oz</b> zlata (minca okolo ${eur(coin)})` : `. Na celú 1 oz mincu (okolo ${eur(coin)}) to nestačí, peniaze nechaj ako hotovosť tejto stratégie a dokúp, keď nasporíš`) : ''}.`;
+    if (!(n > 0)) return wait > 0 ? `Teraz nepredávaj nič: žiadne ETF nie je držané viac ako rok, predaj by bol zdanený.${nxt ? ` Prvé kusy dovŕšia rok ${nxt}.` : ''}` : '';
+    return `Predaj <b>${nf(n, 2)} ks ETF</b>${e ? ` (asi ${eur(e)})` : ''}${coin && e ? (Math.floor((e + h.cash) / coin) > 0 ? ` a kúp asi <b>${Math.floor((e + h.cash) / coin)} oz</b> zlata (minca okolo ${eur(coin)})` : `. Na celú 1 oz mincu (okolo ${eur(coin)}) to nestačí, peniaze nechaj ako hotovosť tejto stratégie a dokúp, keď nasporíš`) : ''}.` + taxNote;
   }
   // L1: polovica mincí (nadol, mincu nedelíme) + polovica odložených peňazí na mince; L2: všetko. Opakované L1: len mince kúpené po L1.
   const n = lvl === 'L2' ? h.oz : Math.floor((h.lastSwitch?.tag === 'L1' ? h.ozNew : h.oz) / 2);
