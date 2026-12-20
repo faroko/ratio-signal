@@ -9,7 +9,9 @@
 //    ako pevné hladiny k 2,01: L2 −28,9 %, L1 −15,9 %, H1 +18,9 %, H2 +26,4 %.
 // 4. RSI(15) z mesačného ratio (Wilderovo vyhladenie). Presun hore (H1/H2) platí iba pri RSI < 65,
 //    presun dole (L1/L2) iba pri RSI > 35. Ak RSI nepustí, čaká sa, kým sa RSI vráti.
-export const KANAL = { fix: { L2: 1.43, L1: 1.69, M: 2.01, H1: 2.39, H2: 2.54 }, rsiN: 15, rsiHi: 65, rsiLo: 35 };
+export const KANAL = { fix: { L2: 1.43, L1: 1.69, M: 2.01, H1: 2.39, H2: 2.54 }, rsiN: 15, rsiHi: 65, rsiLo: 35,
+  // Kolísanie ratio okolo trendu (smerodajná odchýlka log). Šírka kanála je nastavená pri 0,55; mimo pásma ±1/3 treba šírku prepočítať.
+  sigmaRef: 0.55, sigmaLo: 0.37, sigmaHi: 0.73 };
 export const OFF = Object.fromEntries(Object.entries(KANAL.fix).map(([k, v]) => [k, v / KANAL.fix.M]));
 
 const mIdx = m => (+m.slice(0, 4) - 1871) * 12 + (+m.slice(5, 7) - 1); // mesiace od 1871-01
@@ -45,6 +47,14 @@ export function trendByYear(series, fromYear = 1975) {
   return res;
 }
 
+// σ = bežné kolísanie log(ratio) okolo trendu roka y, len z dát pred rokom y (bez znalosti budúcnosti).
+export function sigmaFor(series, tr, y) {
+  const t = tr[y]; if (!t) return null;
+  const lim = (y - 1871) * 12; let n = 0, s1 = 0, s2 = 0;
+  for (const x of series) { if (x.i >= lim) break; const e = Math.log(x.r) - (t.a + t.b * x.i / 12); n++; s1 += e; s2 += e * e; }
+  return n > 1 ? Math.sqrt(s2 / n - (s1 / n) ** 2) : null;
+}
+
 export function levelsFor(tr, m) {
   const t = tr[+m.slice(0, 4)]; if (!t) return null;
   const M = Math.exp(t.a + t.b * mIdx(m) / 12);
@@ -70,7 +80,9 @@ export function kanalNow(pre, rows, curR) {
   const R = rsi(s.map(x => x.r));
   const L = levelsFor(tr, last.m), v = R[R.length - 1];
   const t = tr[+last.m.slice(0, 4)];
-  return { month: last.m, levels: L, rsi: v, rsiPrev: R[R.length - 2], okH: v < KANAL.rsiHi, okL: v > KANAL.rsiLo, slope: Math.exp(t.b) - 1 };
+  const sigma = sigmaFor(s, tr, +last.m.slice(0, 4));
+  return { month: last.m, levels: L, rsi: v, rsiPrev: R[R.length - 2], okH: v < KANAL.rsiHi, okL: v > KANAL.rsiLo, slope: Math.exp(t.b) - 1,
+    sigma, sigmaOk: sigma == null || (sigma >= KANAL.sigmaLo && sigma <= KANAL.sigmaHi) };
 }
 
 // Rozhodnutie podľa fázy cyklu. ph = { hf:{H1,H2}, lf:{L1,L2}, wait:{} } (hf = použité horné hladiny v cykle).

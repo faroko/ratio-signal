@@ -194,6 +194,12 @@ export async function main() {
         }
         if (t.newH) await notify(`${tag}: spustená hladina ${t.fireH.level}`, `Aktivovaná hladina H sa spustila: ${rsiT} kleslo pod 65 a S&P 500/zlato ${fmt(r)} je ${zone(r, L)} (kanál). Platí hladina ${t.fireH.level}.`, ['rotating_light'], 5);
         if (t.newL) await notify(`${tag}: spustená hladina ${t.fireL.level}`, `Aktivovaná hladina L sa spustila: ${rsiT} stúplo nad 35 a S&P 500/zlato ${fmt(r)} je ${zone(r, L)} (kanál). Platí hladina ${t.fireL.level}.`, ['rotating_light'], 5);
+        // Kontrola šírky kanála (raz za rok, len keď je kolísanie mimo bežného pásma).
+        const yr = now.getUTCFullYear();
+        if (!kn.sigmaOk && state.sigmaWarn !== yr) {
+          state.sigmaWarn = yr;
+          await notify(`${tag}: skontroluj šírku kanála`, `Kolísanie S&P 500/zlato okolo trendu je ${fmt(kn.sigma, 2)} (pri nastavení kanála 0,55, bežné pásmo 0,37 až 0,73). ${kn.sigma > K.KANAL.sigmaHi ? 'Ratio kolíše viac ako doteraz: hladiny môžu byť príliš úzke a presuny prichádzať priskoro.' : 'Ratio kolíše menej ako doteraz: hladiny môžu byť príliš široké a presuny prichádzať zriedka alebo vôbec.'} Odporúča sa prepočítať šírku hladín kanála. Podrobnosti v aplikácii, záložka Stratégia.`, ['warning'], 3);
+        }
         const { newH, newL, newArmH, newArmL, ...tSave } = t;
         state.kanalTurn = tSave; delete state.kanalRsiMsg;
         state.kanalLast = { r, rsi: kn.rsi };

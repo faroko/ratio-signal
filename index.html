@@ -382,6 +382,18 @@ function kanalPhase(ph) {
   return { cls: 'p-stock', name: 'Polovica späť v akciách' + since, next: `Ďalej L2 ${f(L.L2)} alebo H1 ${f(L.H1)} (s potvrdením RSI).` };
 }
 
+// Upozornenie na šírku kanála: zobrazí sa len, keď je kolísanie okolo trendu mimo bežného pásma (0,37–0,73).
+function sigmaCard() {
+  const kn = S.kn; if (!kn || kn.sigmaOk || kn.sigma == null) return '';
+  const hi = kn.sigma > S.K.KANAL.sigmaHi;
+  return `<div class="card" style="border-left:4px solid #b7791f">
+    <h2>Kanál + RSI: skontroluj šírku kanála</h2>
+    <div>Ratio S&P 500/zlato teraz kolíše okolo trendu <b>${nf(kn.sigma, 2)}</b>. Šírka kanála bola nastavená pri 0,55 a bežné pásmo je 0,37 až 0,73.</div>
+    <div class="small" style="margin-top:6px">${hi ? 'Kolísanie je väčšie ako doteraz: hladiny L a H sú v pomere k výkyvom úzke a presuny môžu prichádzať priskoro.' : 'Kolísanie je menšie ako doteraz: hladiny L a H sú v pomere k výkyvom široké a presuny môžu prichádzať zriedka alebo vôbec.'}
+    Odporúča sa prepočítať šírku hladín (percentá od M) novým backtestom. Hodnota sa počíta len z minulých dát a mení sa raz za rok, v januári.</div>
+  </div>`;
+}
+
 function kanalCard() {
   const kn = S.kn, L = kn.levels, r = S.latest.ratios.spx, K = S.K, ph = kanalPhase(kn.phase);
   const hk = holdings(undefined, 'k'), vk = value(hk), amt = kn.move && hk.n ? howMuch(kn.move, hk) : '';
@@ -481,7 +493,7 @@ function renderHome() {
     <div>Pri dnešnom ratio ide vklad ${contrib}</div>
     <div class="small muted" style="margin-top:4px">Rozhoduje stav v prvý obchodný deň mesiaca (hranica M = ${nf(L.M)}).</div>
   </div>
-  ${S.kn ? kanalCard() : ''}
+  ${S.kn ? sigmaCard() + kanalCard() : ''}
   <div class="card">
     <h2>Portfólio${dual() ? ' (pôvodná)' : ''}</h2>
     <table>
@@ -915,6 +927,9 @@ function renderStratKanal(el) {
   el.innerHTML = `
   <div class="card">
     <div class="seg" id="segS">${segSHtml('kanal')}</div>
+  </div>
+  ${sigmaCard()}
+  <div class="card">
     <h2>Trendový kanál + RSI: princíp</h2>
     <div class="small">
       <p style="margin:4px 0"><b>1. Hladiny sa posúvajú s trendom.</b> Pomer S&amp;P 500 ÷ zlato dlhodobo pomaly rastie (teraz asi ${nf(kn.slope * 100, 1)}&nbsp;% ročne). Stred M preto nie je pevné číslo, ale táto dlhodobá rastúca čiara. Ostatné hladiny sú nad ňou a pod ňou v rovnakých odstupoch ako pri pôvodnej stratégii (H1 +19&nbsp;%, H2 +26&nbsp;%, L1 −16&nbsp;%, L2 −29&nbsp;%). Prepočítajú sa raz ročne v januári.</p>
