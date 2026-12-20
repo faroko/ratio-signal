@@ -108,10 +108,11 @@ export function rsiTurnMonthly(pre, rows, curR) {
 // Vráti { move, waiting }: waiting = ratio je za hladinou, ale RSI sa ešte neotočilo.
 export function decide(ph, r, L, t, hold) {
   let move = null, waiting = null;
-  const hs = hold ? hold.stock : !ph.hf.H2, hg = hold ? hold.gold : !ph.lf.L2;
+  // hold.cash = odložené peniaze na mince (patria k zlatu: L1 polovica, L2 všetko)
+  const hs = hold ? hold.stock : !ph.hf.H2, hg = hold ? (hold.gold || !!hold.cash) : !ph.lf.L2;
   const fH = t?.fireH?.level, fL = t?.fireL?.level;
   // H1/L1 znova v tom istom cykle len pre to, čo pribudlo po poslednom H1/L1 (hold.newStock = ETF kúpené po H1, hold.newGold = mince kúpené po L1).
-  const h1ok = !ph.hf.H1 || hold?.newStock > 0, l1ok = !ph.lf.L1 || hold?.newGold >= 2;
+  const h1ok = !ph.hf.H1 || hold?.newStock > 0, l1ok = !ph.lf.L1 || hold?.newGold >= 2 || !!hold?.cash; // 1 minca sa nedelí, odložené € áno
   if (hs && fH === 'H2') move = 'H2';
   else if (hs && fH === 'H1' && h1ok) move = 'H1';
   else if (hs && r > L.H2) waiting = 'H2';
