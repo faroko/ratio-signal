@@ -138,6 +138,22 @@ const nf = (x, d = 2) => (x == null || isNaN(x)) ? '—' : Number(x).toLocaleStr
 const eur = (x, d = 0) => (x == null || isNaN(x)) ? '—' : nf(x, d) + ' €';
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const LS = 'ratio-signal-v1';
+const LS_LAST = 'ratio-signal-lastdata', LS_MAN = 'ratio-signal-manual';
+// Ručné hodnoty: platia, kým robot nepošle novšie dáta. Prázdne pole = posledná známa hodnota.
+function applyManual() {
+  let m = null; try { m = JSON.parse(localStorage.getItem(LS_MAN) || 'null'); } catch {}
+  S.manual = m;
+  const base = S.robotLatest;
+  if (!m || !(m.spx > 0 && m.gold > 0)) return;
+  if (base?.updated && Date.parse(base.updated) >= m.t) { S.manualOld = true; return; } // robot má novšie dáta
+  S.manualOld = false;
+  const bq = base?.quotes || {}, pq = (v, o) => v > 0 ? { price: v, src: 'ručne' } : o;
+  const quotes = { ...bq, spx: pq(m.spx, bq.spx), dow: pq(m.dow, bq.dow), gold: pq(m.gold, bq.gold), eurusd: pq(m.fx, bq.eurusd),
+    etf: { ...(bq.etf || {}), spx: pq(m.etf, bq.etf?.spx) }, xg: pq(m.xg, bq.xg) };
+  const g = quotes.gold.price;
+  S.latest = { ...(base || {}), updated: new Date(m.t).toISOString(), manual: true, quotes,
+    ratios: { spx: m.spx / g, dow: quotes.dow?.price ? quotes.dow.price / g : base?.ratios?.dow } };
+}
 const S = { cfg: null, latest: null, history: null, recent: [], view: 'home', range: 'all', idx: null,
   store: (() => { try { return JSON.parse(localStorage.getItem(LS)) || {}; } catch { return {}; } })() };
 S.store.trades = S.store.trades || [];
@@ -162,7 +178,11 @@ async function load() {
     getJson(base + 'signals.json' + t).catch(() => []),
   ]);
   S.signals = Array.isArray(signals) ? signals : [];
-  S.latest = latest; S.history = history; S.recent = recent || []; S.daily = daily;
+  // Záloha posledných dát v telefóne (keby GitHub alebo zdroj dát prestal fungovať).
+  let backup = null; try { backup = JSON.parse(localStorage.getItem(LS_LAST) || 'null'); } catch {}
+  if (latest?.updated && history?.rows?.length) { try { localStorage.setItem(LS_LAST, JSON.stringify({ latest, history })); } catch {} }
+  S.latest = latest || backup?.latest || null; S.history = (history?.rows?.length ? history : null) || backup?.history || history; S.recent = recent || []; S.daily = daily;
+  S.robotLatest = S.latest; applyManual();
   S.kn = null;
   if (S.cfg.kanal && S.store.kanal && S.history) {
     try {
@@ -176,7 +196,7 @@ async function load() {
   }
   if (S.K && S.pre && S.store.kanal) kanalCalc();
   const u = S.latest?.updated ? new Date(S.latest.updated) : null;
-  $('#upd').textContent = u ? 'dáta ' + u.toLocaleString('sk-SK', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) : (S.latest ? 'mesiac ' + S.latest.fromHistory : 'bez dát');
+  $('#upd').textContent = u ? (S.latest.manual ? 'ručne ' : 'dáta ') + u.toLocaleString('sk-SK', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) : (S.latest ? 'mesiac ' + S.latest.fromHistory : 'bez dát');
   render();
 }
 
@@ -327,7 +347,7 @@ function value(h) {
 // Hladiny a RSI sa rátajú v telefóne rovnako ako na GitHube. Fázu cyklu a odporúčanie určuje aplikácia podľa tvojich obchodov.
 function kanalCalc() {
   const K = S.K, r = S.latest?.ratios?.spx;
-  const kn = K.kanalNow(S.pre, S.history.rows, r);
+  const kn = K.kanalNow(S.pre, S.history.rows, r, S.latest?.manual ? new Date().toISOString().slice(0, 7) : undefined);
   // Fáza podľa tvojich zapísaných presunov v časti Kanál + RSI. Bez presunu: zlato bez akcií = H2, inak všetko v akciách.
   const h = holdings(undefined, 'k'), tag = h.lastSwitch?.tag || (h.au > 0 && h.etf <= 0 ? 'H2' : h.au > 0 && h.etf > 0 ? 'MIX' : 'L2');
   const ph = { hf: { H1: ['H1', 'H2'].includes(tag), H2: tag === 'H2' }, lf: { L1: ['L1', 'L2'].includes(tag), L2: tag === 'L2' }, wait: {},
@@ -456,6 +476,51 @@ function scaleHtml(r, L) {
   return `<div class="scale"><div class="bar"></div>${ticks}<div class="now" style="left:${pos(r)}" title="${nf(r)}"></div></div>`;
 }
 
+function manualCard() {
+  const bq = S.robotLatest?.quotes || {}, m = S.manual || {}, ph = v => v > 0 ? nf(v, v < 10 ? 4 : 2) : '';
+  const bu = S.robotLatest?.updated ? new Date(S.robotLatest.updated).toLocaleString('sk-SK') : (S.robotLatest?.fromHistory || '—');
+  const old = !S.robotLatest?.updated || Date.now() - Date.parse(S.robotLatest.updated) > 3 * DAY;
+  const fld = (n, lab, hint, base) => `<label>${lab}<span class="small muted" style="display:block">${hint}</span><input name="${n}" inputmode="decimal" value="${S.latest?.manual && m[n] ? String(m[n]).replace('.', ',') : ''}" placeholder="${ph(base)}"></label>`;
+  const L = S.cfg.indices.spx.levels, r = S.latest.ratios.spx, zone = (r, L) => r > L.H2 ? 'nad H2' : r > L.H1 ? 'nad H1' : r > L.M ? 'medzi M a H1' : r > L.L1 ? 'medzi L1 a M' : r > L.L2 ? 'na/pod L1' : 'na/pod L2';
+  const lv = L => ['L2', 'L1', 'M', 'H1', 'H2'].map(n => `${n} ${nf(L[n])}`).join(' · ');
+  const kn = S.kn, kL = kn?.levels;
+  const sum = `<div class="small" style="margin-top:8px;line-height:1.5">
+      <b>S&P 500 ÷ zlato = ${nf(r)}</b> ${S.latest.manual ? '(z ručných hodnôt)' : `(posledné dáta ${bu})`}<br>
+      <b>Pôvodná:</b> ${zone(r, L)}. Hladiny ${lv(L)} (pevné, config.json). Mesačný vklad: <b>${r <= L.M ? 'do ETF' : 'do zlata'}</b>.<br>
+      ${kL ? `<b>Kanál + RSI:</b> ${zone(r, kL)}. Hladiny ${lv(kL)} (k mesiacu ${kn.month}${kn.dataMonth && kn.dataMonth < kn.month ? `, trend z dát do ${kn.dataMonth}` : ''}). Mesačný vklad: <b>${r <= kL.M ? 'do ETF' : 'do zlata'}</b>. RSI(15) ${nf(kn.rsi, 1)}${kn.dataMonth && kn.dataMonth < kn.month ? ' (orientačné: chýbajú mesiace medzi poslednými dátami a dneškom)' : ''}.` : ''}
+    </div>`;
+  return `<details class="card" id="manual" ${S.latest.manual || old ? 'open' : ''}>
+    <summary><b>Ručné hodnoty</b> <span class="small muted">(keď dáta z GitHubu nechodia)</span></summary>
+    <div class="small muted" style="margin:6px 0">Zadaj aktuálne ceny a apka podľa nich vypočíta ratio, hladiny, mesačný vklad, odporúčanie aj hodnotu portfólia. Prázdne pole = posledná známa hodnota (sivé číslo). Posledné dáta od robota: ${bu}.</div>
+    <form class="grid" id="fman">
+      ${fld('spx', 'S&P 500 index', '^GSPC, body v USD (nie ETF)', bq.spx?.price)}
+      ${fld('gold', 'Zlato spot', 'XAU/USD, USD za 1 trójsku uncu', bq.gold?.price)}
+      ${fld('dow', 'Dow Jones index', '^DJI, nepovinné', bq.dow?.price)}
+      ${fld('fx', 'Kurz EUR/USD', 'koľko USD za 1 €', bq.eurusd?.price)}
+      ${fld('etf', 'ETF ' + esc(S.cfg.indices.spx.etf.ticker), 'Xetra, € za kus', bq.etf?.spx?.price)}
+      ${fld('xg', 'Xetra-Gold 4GLD', 'Xetra, € za kus (1 g)', bq.xg?.price)}
+      <div class="full small" id="manPrev"></div>
+      <button class="btn full" type="submit">Použiť ručné hodnoty</button>
+      ${S.manual ? '<button class="btn ghost full" type="button" id="manOff">Zrušiť ručné hodnoty</button>' : ''}
+    </form>
+    ${sum}
+  </details>`;
+}
+
+function bindManual() {
+  const f = $('#fman'); if (!f) return;
+  const num = v => { const x = parseFloat(String(v || '').replace(/\s/g, '').replace(',', '.')); return x > 0 ? x : null; };
+  const prev = () => { const bq = S.robotLatest?.quotes || {}, sp = num(f.spx.value) || bq.spx?.price, g = num(f.gold.value) || bq.gold?.price;
+    $('#manPrev').textContent = sp && g ? `S&P 500 ÷ zlato = ${nf(sp)} ÷ ${nf(g)} = ${nf(sp / g, 3)}` : ''; };
+  f.oninput = prev; prev();
+  f.onsubmit = e => { e.preventDefault(); const bq = S.robotLatest?.quotes || {};
+    const m = { t: Date.now() }; for (const n of ['spx', 'gold', 'dow', 'fx', 'etf', 'xg']) { const v = num(f[n].value); if (v) m[n] = v; }
+    m.spx = m.spx || bq.spx?.price; m.gold = m.gold || bq.gold?.price;
+    if (!(m.spx > 0 && m.gold > 0)) { alert('Zadaj aspoň S&P 500 a cenu zlata.'); return; }
+    localStorage.setItem(LS_MAN, JSON.stringify(m)); load(); };
+  const off = $('#manOff'); if (off) off.onclick = () => { localStorage.removeItem(LS_MAN); load(); };
+}
+
 function renderHome() {
   const el = $('#v-home');
   if (!S.latest) { el.innerHTML = '<div class="card">Zatiaľ nie sú dostupné dáta. Skús obnoviť o chvíľu.</div>'; return; }
@@ -468,7 +533,7 @@ function renderHome() {
   const q = S.latest.quotes;
   const stale = S.latest.updated && (Date.now() - Date.parse(S.latest.updated) > 12 * 3600e3) && [1, 2, 3, 4, 5].includes(new Date().getDay());
   el.innerHTML = `
-  ${stale ? '<div class="card p-warn small">Dáta sú staršie ako 12 hodín. Kontrola na GitHube možno neprebehla.</div>' : ''}
+  ${S.latest.manual ? `<div class="card p-warn small">Používaš <b>ručne zadané hodnoty</b> z ${new Date(S.latest.updated).toLocaleString('sk-SK')}. Keď robot pošle novšie dáta, apka sa k nim vráti sama.</div>` : stale ? `<div class="card p-warn small">Dáta sú staršie ako 12 hodín. Kontrola na GitHube možno neprebehla.${Date.now() - Date.parse(S.latest.updated) > 3 * DAY ? ' Ak dáta nechodia dlhšie, zadaj aktuálne hodnoty ručne dole v karte <b>Ručné hodnoty</b>.' : ''}</div>` : ''}
   <div class="card">
     <h2>${esc(ix.name)} ÷ zlato</h2>
     <div class="row"><span class="big">${nf(r)}</span><span class="muted">unce zlata za 1 bod indexu</span></div>
@@ -509,7 +574,8 @@ function renderHome() {
   <div class="card small">
     <h2>${esc(S.cfg.indices[other].name)} ÷ zlato</h2>
     <div class="row"><b style="font-size:22px">${nf(ro)}</b><span class="muted">${ro > Lo.H2 ? 'nad H2' : ro > Lo.H1 ? 'nad H1' : ro <= Lo.L2 ? 'na/pod L2' : ro <= Lo.L1 ? 'na/pod L1' : 'medzi L1 a H1'} · L1 ${nf(Lo.L1, 0)} · M ${nf(Lo.M, 0)} · H1 ${nf(Lo.H1, 0)}</span></div>
-  </div>`;
+  </div>
+  ${manualCard()}`;
   if ($('#sigMore')) $('#sigMore').onclick = () => { S.sigAll = !S.sigAll; renderHome(); };
 }
 
@@ -1025,7 +1091,7 @@ if (getPin()) openLock('unlock');
 
 function render() {
   if (!S.cfg) return;
-  if (S.view === 'home') renderHome();
+  if (S.view === 'home') { renderHome(); bindManual(); }
   if (S.view === 'chart') renderChart();
   if (S.view === 'strat') renderStrat();
   if (S.view === 'port') renderPort();

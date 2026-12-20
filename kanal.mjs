@@ -73,15 +73,17 @@ export function rsi(vals, n = KANAL.rsiN) {
 }
 
 // Všetko pre aktuálny mesiac: hladiny, RSI, povolenia presunu. curR = dnešné ratio (nahradí posledný mesiac).
-export function kanalNow(pre, rows, curR) {
+// month (nepovinné, 'YYYY-MM'): pri ručnom zadaní, keď dáta skončili skôr; ratio sa pridá ako nový mesiac.
+export function kanalNow(pre, rows, curR, month) {
   const s = monthlySeries(pre, rows);
-  if (curR > 0) s[s.length - 1] = { ...s[s.length - 1], r: curR };
+  if (curR > 0 && month && month > s[s.length - 1].m) s.push({ m: month, i: mIdx(month), r: curR });
+  else if (curR > 0) s[s.length - 1] = { ...s[s.length - 1], r: curR };
   const last = s[s.length - 1], tr = trendByYear(s, +last.m.slice(0, 4));
   const R = rsi(s.map(x => x.r));
   const L = levelsFor(tr, last.m), v = R[R.length - 1];
   const t = tr[+last.m.slice(0, 4)];
   const sigma = sigmaFor(s, tr, +last.m.slice(0, 4));
-  return { month: last.m, levels: L, rsi: v, rsiPrev: R[R.length - 2], okH: v < KANAL.rsiHi, okL: v > KANAL.rsiLo, slope: Math.exp(t.b) - 1,
+  return { month: last.m, dataMonth: (rows && rows.length ? rows[rows.length - 1][0] : null), levels: L, rsi: v, rsiPrev: R[R.length - 2], okH: v < KANAL.rsiHi, okL: v > KANAL.rsiLo, slope: Math.exp(t.b) - 1,
     sigma, sigmaOk: sigma == null || (sigma >= KANAL.sigmaLo && sigma <= KANAL.sigmaHi) };
 }
 
