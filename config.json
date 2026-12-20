@@ -58,7 +58,7 @@
       "short": "Swiss Gold",
       "isin": "JE00B588CD74",
       "ticker": "GZUR",
-      "symbol": "GZUR.DE",
+      "symbol": "JE00B588CD74.SG",
       "ozPerUnit": 0.0946,
       "ter": 0.15
     },
@@ -68,7 +68,7 @@
       "short": "Core Gold",
       "isin": "JE00BN2CJ301",
       "ticker": "WGLD",
-      "symbol": "WGLD.DE",
+      "symbol": "JE00BN2CJ301.SG",
       "ozPerUnit": 0.0984,
       "ter": 0.12
     },
