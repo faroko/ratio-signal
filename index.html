@@ -194,7 +194,7 @@ async function load() {
     const r = S.history.rows[S.history.rows.length - 1];
     S.latest = { updated: null, fromHistory: r[0], quotes: { dow: { price: r[1] }, spx: { price: r[2] }, gold: { price: r[3] }, eurusd: { price: r[4] }, etf: {} }, ratios: { dow: r[1] / r[3], spx: r[2] / r[3] } };
   }
-  if (S.K && S.pre && S.store.kanal) kanalCalc();
+  if (S.K && S.pre && S.store.kanal && !S.latest?.manual) kanalCalc(); // ručný režim: kanál sa nepočíta (chýba RSI), platí pôvodná stratégia
   const u = S.latest?.updated ? new Date(S.latest.updated) : null;
   $('#upd').textContent = u ? (S.latest.manual ? 'ručne ' : 'dáta ') + u.toLocaleString('sk-SK', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) : (S.latest ? 'mesiac ' + S.latest.fromHistory : 'bez dát');
   render();
@@ -205,7 +205,7 @@ async function load() {
 // st = 'p' (pôvodná stratégia) / 'k' (kanál + RSI) / bez neho všetky obchody. Staré obchody bez označenia patria pôvodnej.
 const stOf = t => t.st || 'p';
 const ST = { p: 'Pôvodná', k: 'Kanál + RSI' };
-const dual = () => !!(S.cfg?.kanal && S.store.kanal);
+const dual = () => !!(S.cfg?.kanal && S.store.kanal) && !S.latest?.manual; // v ručnom režime len pôvodná stratégia pre všetko
 const mainSt = () => dual() ? 'p' : undefined; // pôvodná stratégia: pri vypnutom kanáli všetky obchody
 function holdings(until, st) {
   const h = { invested: 0, cash: 0, etf: 0, oz: 0, etfCost: 0, auCost: 0, lastSwitch: null, n: 0, etfNew: 0, ozNew: 0, lastH1: false, lastL1: false, etfLots: [], xg: 0, xgCost: 0, xgNew: 0, xgLots: [] };
@@ -347,7 +347,7 @@ function value(h) {
 // Hladiny a RSI sa rátajú v telefóne rovnako ako na GitHube. Fázu cyklu a odporúčanie určuje aplikácia podľa tvojich obchodov.
 function kanalCalc() {
   const K = S.K, r = S.latest?.ratios?.spx;
-  const kn = K.kanalNow(S.pre, S.history.rows, r, S.latest?.manual ? new Date().toISOString().slice(0, 7) : undefined);
+  const kn = K.kanalNow(S.pre, S.history.rows, r);
   // Fáza podľa tvojich zapísaných presunov v časti Kanál + RSI. Bez presunu: zlato bez akcií = H2, inak všetko v akciách.
   const h = holdings(undefined, 'k'), tag = h.lastSwitch?.tag || (h.au > 0 && h.etf <= 0 ? 'H2' : h.au > 0 && h.etf > 0 ? 'MIX' : 'L2');
   const ph = { hf: { H1: ['H1', 'H2'].includes(tag), H2: tag === 'H2' }, lf: { L1: ['L1', 'L2'].includes(tag), L2: tag === 'L2' }, wait: {},
@@ -483,15 +483,17 @@ function manualCard() {
   const fld = (n, lab, hint, base) => `<label>${lab}<span class="small muted" style="display:block">${hint}</span><input name="${n}" inputmode="decimal" value="${S.latest?.manual && m[n] ? String(m[n]).replace('.', ',') : ''}" placeholder="${ph(base)}"></label>`;
   const L = S.cfg.indices.spx.levels, r = S.latest.ratios.spx, zone = (r, L) => r > L.H2 ? 'nad H2' : r > L.H1 ? 'nad H1' : r > L.M ? 'medzi M a H1' : r > L.L1 ? 'medzi L1 a M' : r > L.L2 ? 'na/pod L1' : 'na/pod L2';
   const lv = L => ['L2', 'L1', 'M', 'H1', 'H2'].map(n => `${n} ${nf(L[n])}`).join(' · ');
-  const kn = S.kn, kL = kn?.levels;
+  const h = holdings(), v = value(h);
   const sum = `<div class="small" style="margin-top:8px;line-height:1.5">
       <b>S&P 500 ÷ zlato = ${nf(r)}</b> ${S.latest.manual ? '(z ručných hodnôt)' : `(posledné dáta ${bu})`}<br>
-      <b>Pôvodná:</b> ${zone(r, L)}. Hladiny ${lv(L)} (pevné, config.json). Mesačný vklad: <b>${r <= L.M ? 'do ETF' : 'do zlata'}</b>.<br>
-      ${kL ? `<b>Kanál + RSI:</b> ${zone(r, kL)}. Hladiny ${lv(kL)} (k mesiacu ${kn.month}${kn.dataMonth && kn.dataMonth < kn.month ? `, trend z dát do ${kn.dataMonth}` : ''}). Mesačný vklad: <b>${r <= kL.M ? 'do ETF' : 'do zlata'}</b>. RSI(15) ${nf(kn.rsi, 1)}${kn.dataMonth && kn.dataMonth < kn.month ? ' (orientačné: chýbajú mesiace medzi poslednými dátami a dneškom)' : ''}.` : ''}
+      ${S.latest.manual ? '<b>Ručný režim:</b> platí pôvodná stratégia s pevnými hladinami pre celé portfólio. Kanál + RSI sa nepočíta (bez živých dát nie je RSI).<br>' : ''}
+      <b>Pôvodná:</b> ${zone(r, L)}. Hladiny ${lv(L)}. Mesačný vklad: <b>${r <= L.M ? 'do ETF' : 'do zlata'}</b>.<br>
+      <b>Držba spolu:</b> ETF ${nf(h.etf, 2)} ks (z toho nad 1 rok ${nf(h.etfAged, 2)} ks)${v.etfV != null ? `, ${eur(v.etfV)}` : ''} ·
+      zlato ${goldTxt(h)}${h.xg > 0 ? ` (Xetra-Gold nad 1 rok ${nf(h.xgAged, 0)} ks)` : ''}${v.auSell != null ? `, ${eur(v.auSell)}` : ''} · hotovosť ${eur(h.cash)} · spolu <b>${eur(v.total)}</b>
     </div>`;
   return `<details class="card" id="manual" ${S.latest.manual || old ? 'open' : ''}>
     <summary><b>Ručné hodnoty</b> <span class="small muted">(keď dáta z GitHubu nechodia)</span></summary>
-    <div class="small muted" style="margin:6px 0">Zadaj aktuálne ceny a apka podľa nich vypočíta ratio, hladiny, mesačný vklad, odporúčanie aj hodnotu portfólia. Prázdne pole = posledná známa hodnota (sivé číslo). Posledné dáta od robota: ${bu}.</div>
+    <div class="small muted" style="margin:6px 0">Jednoduchá kalkulačka pre výpadok dát: zadaj aktuálne ceny a apka podľa pôvodnej stratégie (pevné hladiny) vypočíta ratio, mesačný vklad, odporúčanie a hodnotu portfólia vrátane držby nad 1 rok. Prázdne pole = posledná známa hodnota (sivé číslo). Posledné dáta od robota: ${bu}.</div>
     <form class="grid" id="fman">
       ${fld('spx', 'S&P 500 index', '^GSPC, body v USD (nie ETF)', bq.spx?.price)}
       ${fld('gold', 'Zlato spot', 'XAU/USD, USD za 1 trójsku uncu', bq.gold?.price)}
