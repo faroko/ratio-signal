@@ -75,12 +75,34 @@ async function stooq(sym) {
   return null;
 }
 
+// Zlaté ETC v EUR: najprv symbol z config.json; ak ho Yahoo nepozná, nájde ho podľa ISIN
+// (search) a vezme prvý nemecký kurz v EUR (Xetra .DE, potom Frankfurt, Mníchov, Stuttgart...).
+async function yahooEtc(e) {
+  const direct = await yahoo(e.symbol);
+  if (direct) return direct;
+  if (!e.isin) return null;
+  for (const host of ['query1', 'query2']) {
+    try {
+      const r = await fetch(`https://${host}.finance.yahoo.com/v1/finance/search?q=${e.isin}&quotesCount=20&newsCount=0`, { headers: UA });
+      if (!r.ok) continue;
+      const syms = ((await r.json())?.quotes || []).map(x => x.symbol).filter(Boolean);
+      const rank = s => { const i = ['.DE', '.F', '.MU', '.SG', '.DU', '.BE', '.HM'].findIndex(x => s.endsWith(x)); return i < 0 ? 99 : i; };
+      for (const s of syms.filter(s => rank(s) < 99).sort((a, b) => rank(a) - rank(b))) {
+        const q = await yahoo(s);
+        if (q) return q;
+      }
+      return null;
+    } catch { /* skúsi ďalší */ }
+  }
+  return null;
+}
+
 async function getQuotes() {
   const etcs = cfg.goldEtcs || [{ id: 'xg', symbol: '4GLD.DE' }];
   const [spx, dow, eur, sxr8, sxru, ...etcQ] = await Promise.all([
     yahoo(cfg.indices.spx.symbol), yahoo(cfg.indices.dow.symbol), yahoo('EURUSD=X'),
     yahoo(cfg.indices.spx.etf.symbol), yahoo(cfg.indices.dow.etf.symbol),
-    ...etcs.map(e => yahoo(e.symbol).catch(() => null)), // zlaté ETC v EUR (Xetra)
+    ...etcs.map(e => yahooEtc(e).catch(() => null)), // zlaté ETC v EUR (Xetra)
   ]);
   const etc = Object.fromEntries(etcs.map((e, i) => [e.id, etcQ[i] || null]));
   // Zlato: spotová cena zo Stooq, ak nie je dostupná, tak futures z Yahoo (býva o pár desatín % vyššie).
