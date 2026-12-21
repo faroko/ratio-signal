@@ -903,7 +903,7 @@ function renderPort() {
       <label>Typ<select name="type">${FORM_TYPES.map(k => `<option value="${k}">${TYPES[k]}</option>`).join('')}</select></label>
       <label class="full" id="instL" hidden>Zlaté ETC<select name="inst">${ETCS().filter(e => !e.legacy || S.store.trades.some(t => isEtc(t) && instOf(t) === e.id)).map(e => `<option value="${e.id}">${esc(e.short)}: ${esc(e.name)} (${esc(e.isin)}, ${esc(e.ticker)})</option>`).join('')}</select></label>
       <label>Množstvo (ks ETF, oz mincí, ks ETC)<input name="qty" inputmode="decimal" placeholder="napr. 1"></label>
-      <label>Suma v € (s poplatkami)<input name="sum" inputmode="decimal" required placeholder="napr. 500"></label>
+      <label>Suma v € (s poplatkami)<input name="sum" inputmode="decimal" required placeholder="suma obchodu"></label>
       ${D ? `<label class="full">Stratégia<select name="st">${Object.entries(ST).map(([x, n]) => `<option value="${x}" ${x === (st || 'p') ? 'selected' : ''}>${n}</option>`).join('')}</select></label>` : ''}
       <label class="full">Presun podľa hladiny<select name="sw">${Object.entries(SWITCH).map(([k, n]) => `<option value="${k}">${n}</option>`).join('')}</select></label>
       <div class="full small muted">Pri presune zapíš predaj aj nákup a pri jednom z nich vyber hladinu. Podľa posledného presunu sa určuje fáza cyklu.</div>
@@ -1067,7 +1067,7 @@ function renderStratKanal(el) {
       <li>Robot na GitHube sleduje obe stratégie naraz a posiela len <b>signály bez odporúčania</b>: prekročenie hladiny kanála (s hodnotou RSI) a otočenie RSI: pokles z 65+ pod 65, kým je ratio nad H1, alebo rast z 35 a menej nad 35, kým je ratio na alebo pod L1. Správa povie, ktorá hladina platí.</li>
       <li>Čo urobiť, povie aplikácia podľa tvojej skutočnej držby pod stratégiou Kanál + RSI a podľa presunov, ktoré si zapísal.</li>
       <li>Každá hladina platí raz za cyklus, rovnako ako pri pevných hladinách.</li>
-      <li>Backtest 1975–2026 (500 €/mes.) s otočením RSI: 14,2 % ročne, 6 presunov, najhoršie 19-ročné obdobie 7,2 % ročne.</li>
+      <li>Backtest 1975–2026 (každý mesiac rovnaká suma) s otočením RSI: 14,2 % ročne, 6 presunov, najhoršie 19-ročné obdobie 7,2 % ročne.</li>
     </ul>
   </div>`;
   $('#segS').onclick = e => { const i = e.target.dataset.s; if (i) { S.sidx = i; renderStrat(); } };
