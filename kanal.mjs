@@ -7,8 +7,8 @@
 //    priamka cez logaritmus ratio (metóda najmenších štvorcov). Budúcnosť sa nepoužije.
 // 3. Hladina M = hodnota trendu v danom mesiaci. Ostatné hladiny sú v rovnakom pomere k M
 //    ako pevné hladiny k 2,01: L2 −28,9 %, L1 −15,9 %, H1 +18,9 %, H2 +26,4 %.
-// 4. RSI(15) z mesačného ratio (Wilderovo vyhladenie). Presun hore (H1/H2) platí iba pri RSI < 65,
-//    presun dole (L1/L2) iba pri RSI > 35. Ak RSI nepustí, čaká sa, kým sa RSI vráti.
+// 4. RSI(15) z mesačného ratio (Wilderovo vyhladenie). Signál je otočenie RSI (rsiTurn): nad H1 pri RSI 65+ sa hladina
+//    aktivuje a presun príde, keď RSI klesne pod 65 a ratio je stále nad H1. Dole zrkadlovo (L1, RSI 35).
 export const KANAL = { fix: { L2: 1.43, L1: 1.69, M: 2.01, H1: 2.39, H2: 2.54 }, rsiN: 15, rsiHi: 65, rsiLo: 35,
   // Kolísanie ratio okolo trendu (smerodajná odchýlka log). Šírka kanála je nastavená pri 0,55; mimo pásma ±1/3 treba šírku prepočítať.
   sigmaRef: 0.55, sigmaLo: 0.37, sigmaHi: 0.73 };
@@ -118,7 +118,7 @@ export function rsiTurnMonthly(pre, rows, curR) {
 }
 
 // Rozhodnutie podľa držby a otočenia RSI. hold = { stock, gold } (čo držíš v tejto stratégii), t = rsiTurn.
-// H2/L2 predávajú všetko, čo držíš. H1/L1 raz za cyklus; znova len pre to, čo pribudlo po predošlom H1/L1.
+// H2/L2 predávajú všetko, čo držíš. Opakované H1/L1 v cykle predá len polovicu toho, čo pribudlo po predošlom H1/L1.
 // Vráti { move, waiting }: waiting = ratio je za hladinou, ale RSI sa ešte neotočilo.
 export function decide(ph, r, L, t, hold) {
   let move = null, waiting = null;
@@ -157,6 +157,6 @@ export const START_PHASE = { hf: { H1: false, H2: false }, lf: { L1: true, L2: t
 export const holdOf = ph => ph.hold || { stock: !ph.hf.H2, gold: !ph.lf.L2 };
 
 export const MOVE_TEXT = {
-  H1: 'predaj 50 % akcií a kúp zlato', H2: 'predaj zvyšok akcií a kúp zlato',
-  L1: 'predaj 50 % zlata a kúp akcie', L2: 'predaj zvyšok zlata a kúp akcie',
+  H1: 'predaj 50 % akcií a kúp zlato', H2: 'predaj všetky akcie a kúp zlato',
+  L1: 'predaj 50 % zlata a kúp akcie', L2: 'predaj všetko zlato a kúp akcie',
 };

@@ -11,11 +11,11 @@ Mobilná aplikácia (PWA) na sledovanie pomeru akcie/zlato (S&P 500 ÷ zlato a D
 
 | Hladina | Akcia | S&P 500 / zlato | Dow / zlato |
 |---|---|---|---|
-| H2 | predaj zvyšku akcií za zlato | nad 2,54 | nad 22 |
-| H1 | predaj 50 % akcií za zlato (raz za cyklus) | nad 2,39 | nad 20 |
+| H2 | predaj všetkých akcií za zlato (vždy všetko, čo držíš) | nad 2,54 | nad 22 |
+| H1 | predaj 50 % akcií za zlato (opakované H1: polovica ETF kúpených po predošlom H1) | nad 2,39 | nad 20 |
 | M | mesačný vklad do akcií, nad M do zlata | do 2,01 | do 17 |
-| L1 | predaj 50 % zlata za akcie (raz za cyklus) | 1,69 a menej | 14 a menej |
-| L2 | predaj zvyšku zlata za akcie | 1,43 a menej | 12 a menej |
+| L1 | predaj 50 % zlata za akcie (opakované L1: polovica zlata kúpeného po predošlom L1) | 1,69 a menej | 14 a menej |
+| L2 | predaj všetkého zlata za akcie (vždy všetko, čo držíš) | 1,43 a menej | 12 a menej |
 
 Presuny (H2, H1, L1, L2) sa robia hneď pri dosiahnutí hladiny. Mesačný vklad sa riadi ratio v prvý obchodný deň mesiaca.
 

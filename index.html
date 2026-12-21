@@ -184,7 +184,7 @@ function etcPx(id) {
   const g = q.gold?.price, fx = q.eurusd?.price || 1.07;
   return g ? g / fx * opuBase(etcCfg(id)) : null; // odhad zo spotu
 }
-const SWITCH = { '': '—', H1: 'H1: 50 % akcií → zlato', H2: 'H2: zvyšok akcií → zlato', L1: 'L1: 50 % zlata → akcie', L2: 'L2: zvyšok zlata → akcie' };
+const SWITCH = { '': '—', H1: 'H1: 50 % akcií → zlato', H2: 'H2: všetky akcie → zlato', L1: 'L1: 50 % zlata → akcie', L2: 'L2: všetko zlato → akcie' };
 
 async function getJson(url) { const r = await fetch(url, { cache: 'no-store' }); if (!r.ok) throw new Error(url + ' ' + r.status); return r.json(); }
 
@@ -283,9 +283,9 @@ function advice(k, r, h) {
   const hasGold = h.au > 0 || h.cash >= CASH_MIN || h.n === 0; // odložené peniaze na mince patria k zlatu
   const hasStock = h.etf > 0 || h.n === 0;
   // H2/L2 predávajú všetko, čo držíš (aj ETF kúpené po H2 a mince nasporené po L2).
-  if (r > L.H2 && hasStock) return { alert: true, lvl: 'H2', what: 'Predaj zvyšok akcií a kúp zlato', why: `Ratio ${nf(r)} je nad H2 (${nf(L.H2)}).` };
+  if (r > L.H2 && hasStock) return { alert: true, lvl: 'H2', what: 'Predaj všetky akcie a kúp zlato', why: `Ratio ${nf(r)} je nad H2 (${nf(L.H2)}).` };
   if (r > L.H1 && (!['H1', 'H2'].includes(tag) || (tag === 'H1' && h.etfNew > 0)) && hasStock) return { alert: true, lvl: 'H1', what: tag === 'H1' ? 'Predaj polovicu ETF kúpených po H1 a kúp zlato' : 'Predaj 50 % akcií a kúp zlato', why: `Ratio ${nf(r)} je nad H1 (${nf(L.H1)}).` };
-  if (r <= L.L2 && hasGold) return { alert: true, lvl: 'L2', what: 'Predaj zvyšok zlata a kúp akcie', why: `Ratio ${nf(r)} je na L2 (${nf(L.L2)}) alebo nižšie.` };
+  if (r <= L.L2 && hasGold) return { alert: true, lvl: 'L2', what: 'Predaj všetko zlato a kúp akcie', why: `Ratio ${nf(r)} je na L2 (${nf(L.L2)}) alebo nižšie.` };
   if (r <= L.L1 && (!['L1', 'L2'].includes(tag) || (tag === 'L1' && h.goldNewOk)) && hasGold) return { alert: true, lvl: 'L1', what: tag === 'L1' ? 'Predaj polovicu zlata kúpeného po L1 (a polovicu odložených peňazí) a kúp akcie' : 'Predaj 50 % zlata a kúp akcie', why: `Ratio ${nf(r)} je na L1 (${nf(L.L1)}) alebo nižšie.` };
   // nič na presun: najbližšie sledované hladiny podľa fázy
   const watch = [];
@@ -454,7 +454,7 @@ function kanalCard() {
   const rsiTxt = `RSI(15) ${nf(kn.rsi, 1)}` + (tu.fireH ? ` · spustená hladina ${tu.fireH.level} (${new Date(tu.fireH.date).toLocaleDateString('sk-SK')}, RSI kleslo pod 65)` : tu.armH ? ' · aktivovaná hladina H (ratio nad H1, RSI 65+): čaká sa na pokles RSI pod 65' : '')
     + (tu.fireL ? ` · spustená hladina ${tu.fireL.level} (${new Date(tu.fireL.date).toLocaleDateString('sk-SK')}, RSI stúplo nad 35)` : tu.armL ? ' · aktivovaná hladina L (ratio na/pod L1, RSI 35 a menej): čaká sa na rast RSI nad 35' : '');
   let what, why, alert = false;
-  if (kn.move) { alert = true; const rep = hk.lastSwitch?.tag === kn.move && ['H1', 'L1'].includes(kn.move); what = rep ? (kn.move === 'H1' ? 'Predaj polovicu ETF kúpených po H1 a kúp zlato' : 'Predaj polovicu mincí kúpených po L1 a kúp akcie') : K.MOVE_TEXT[kn.move].replace(/^./, c => c.toUpperCase()); why = `RSI sa otočilo (${kn.move[0] === 'H' ? 'z 65+ pod 65' : 'z 35 a menej nad 35'}), keď bolo ratio ${kn.move[0] === 'H' ? 'nad' : 'na alebo pod'} ${kn.move} kanála (${nf(L[kn.move])}). Teraz ${nf(r)}.`; }
+  if (kn.move) { alert = true; const rep = hk.lastSwitch?.tag === kn.move && ['H1', 'L1'].includes(kn.move); what = rep ? (kn.move === 'H1' ? 'Predaj polovicu ETF kúpených po H1 a kúp zlato' : 'Predaj polovicu zlata kúpeného po L1 (a polovicu odložených peňazí) a kúp akcie') : K.MOVE_TEXT[kn.move].replace(/^./, c => c.toUpperCase()); why = `RSI sa otočilo (${kn.move[0] === 'H' ? 'z 65+ pod 65' : 'z 35 a menej nad 35'}), keď bolo ratio ${kn.move[0] === 'H' ? 'nad' : 'na alebo pod'} ${kn.move} kanála (${nf(L[kn.move])}). Teraz ${nf(r)}.`; }
   else if (kn.waiting) { what = `${kn.waiting} dosiahnutá, čakaj na RSI`; why = `Ratio ${nf(r)} je za hladinou ${kn.waiting} kanála (${nf(L[kn.waiting])}). Presun príde, až keď RSI ${kn.waiting[0] === 'H' ? 'bude 65 a viac a potom klesne pod 65' : 'bude 35 a menej a potom stúpne nad 35'}, kým je ratio stále za hladinou ${kn.waiting[1] === '2' ? kn.waiting[0] + '1' : kn.waiting}. Hladinu presunu určí ratio v chvíli otočenia.`; }
   else { what = 'Žiadny presun'; why = 'Ratio je vnútri kanála pre aktuálnu fázu.'; }
   return `
@@ -903,7 +903,7 @@ function renderPort() {
       <label>Typ<select name="type">${FORM_TYPES.map(k => `<option value="${k}">${TYPES[k]}</option>`).join('')}</select></label>
       <label class="full" id="instL" hidden>Zlaté ETC<select name="inst">${ETCS().filter(e => !e.legacy || S.store.trades.some(t => isEtc(t) && instOf(t) === e.id)).map(e => `<option value="${e.id}">${esc(e.short)}: ${esc(e.name)} (${esc(e.isin)}, ${esc(e.ticker)})</option>`).join('')}</select></label>
       <label>Množstvo (ks ETF, oz mincí, ks ETC)<input name="qty" inputmode="decimal" placeholder="napr. 1"></label>
-      <label>Suma v € (s poplatkami)<input name="sum" inputmode="decimal" required placeholder="napr. 500"></label>
+      <label>Suma v € (s poplatkami)<input name="sum" inputmode="decimal" required placeholder="suma obchodu"></label>
       ${D ? `<label class="full">Stratégia<select name="st">${Object.entries(ST).map(([x, n]) => `<option value="${x}" ${x === (st || 'p') ? 'selected' : ''}>${n}</option>`).join('')}</select></label>` : ''}
       <label class="full">Presun podľa hladiny<select name="sw">${Object.entries(SWITCH).map(([k, n]) => `<option value="${k}">${n}</option>`).join('')}</select></label>
       <div class="full small muted">Pri presune zapíš predaj aj nákup a pri jednom z nich vyber hladinu. Podľa posledného presunu sa určuje fáza cyklu.</div>
@@ -969,12 +969,12 @@ function renderStrat() {
   const r = S.latest?.ratios?.[k];
   const et = esc(ix.etf.ticker), lf = v => nf(v, v >= 10 ? 0 : 2);
   const zones = [
-    { t: r => r > L.H2, lv: `nad ${lf(L.H2)}`, n: 'H2', a: `Predaj zvyšok akcií (${et}) a kúp zlato`, p: '100 % zlato', c: 'p-gold' },
+    { t: r => r > L.H2, lv: `nad ${lf(L.H2)}`, n: 'H2', a: `Predaj všetky akcie (${et}) a kúp zlato`, p: '100 % zlato', c: 'p-gold' },
     { t: r => r > L.H1, lv: `nad ${lf(L.H1)}`, n: 'H1', a: `Predaj 50 % akcií (${et}) a kúp zlato`, p: '50 / 50', c: 'p-gold' },
     { t: r => r > L.M, lv: `${lf(L.M)} – ${lf(L.H1)}`, n: '', a: 'Žiadny presun. Mesačný vklad do zlata (mince alebo zlaté ETC)', p: 'drž', c: '' },
     { t: r => r > L.L1, lv: `${lf(L.L1)} – ${lf(L.M)}`, n: '', a: `Žiadny presun. Mesačný vklad do ETF ${et}`, p: 'drž', c: '' },
     { t: r => r > L.L2, lv: `${lf(L.L1)} a menej`, n: 'L1', a: `Predaj 50 % zlata a kúp ETF ${et}`, p: '50 / 50', c: 'p-stock' },
-    { t: () => true, lv: `${lf(L.L2)} a menej`, n: 'L2', a: `Predaj zvyšok zlata a kúp ETF ${et}`, p: '100 % akcie', c: 'p-stock' }
+    { t: () => true, lv: `${lf(L.L2)} a menej`, n: 'L2', a: `Predaj všetko zlato a kúp ETF ${et}`, p: '100 % akcie', c: 'p-stock' }
   ];
   const here = r == null ? -1 : zones.findIndex(z => z.t(r));
   el.innerHTML = `
@@ -1003,17 +1003,19 @@ function renderStrat() {
   <div class="card">
     <h2>Rozhodovací strom pri notifikácii</h2>
     <ol class="tree">
-      <li>Je ratio nad H2 ${lf(L.H2)} a posledný presun nebol H2?<span class="yes">Áno → predaj všetky akcie, kúp zlato, zapíš H2.</span><span class="no">Nie → pokračuj.</span></li>
-      <li>Je ratio nad H1 ${lf(L.H1)} a posledný presun nebol H1 ani H2?<span class="yes">Áno → predaj 50 % akcií, kúp zlato, zapíš H1.</span><span class="no">Nie → pokračuj.</span></li>
-      <li>Je ratio ${lf(L.L2)} a menej a posledný presun nebol L2?<span class="yes">Áno → predaj všetko zlato, kúp ETF, zapíš L2.</span><span class="no">Nie → pokračuj.</span></li>
-      <li>Je ratio ${lf(L.L1)} a menej a posledný presun nebol L1 ani L2?<span class="yes">Áno → predaj 50 % zlata, kúp ETF, zapíš L1.</span><span class="no">Nie → nič nerob, iba mesačný vklad.</span></li>
+      <li>Je ratio nad H2 ${lf(L.H2)} a držíš akcie?<span class="yes">Áno → predaj všetky akcie, kúp zlato, zapíš H2. Platí to aj vtedy, keď H2 už bola a odvtedy si kúpil ďalšie ETF.</span><span class="no">Nie → pokračuj.</span></li>
+      <li>Je ratio nad H1 ${lf(L.H1)}, držíš akcie a posledný presun nebol H2?<span class="yes">Áno → predaj 50 % akcií, kúp zlato, zapíš H1. Ak bol posledný presun tiež H1, predaj len polovicu ETF kúpených po ňom.</span><span class="no">Nie → pokračuj.</span></li>
+      <li>Je ratio ${lf(L.L2)} a menej a držíš zlato?<span class="yes">Áno → predaj všetko zlato, pridaj všetky odložené peniaze, kúp ETF, zapíš L2. Platí to aj vtedy, keď L2 už bola a odvtedy pribudlo zlato.</span><span class="no">Nie → pokračuj.</span></li>
+      <li>Je ratio ${lf(L.L1)} a menej, držíš zlato a posledný presun nebol L2?<span class="yes">Áno → predaj 50 % zlata, pridaj polovicu odložených peňazí, kúp ETF, zapíš L1. Ak bol posledný presun tiež L1, predaj len polovicu zlata kúpeného po ňom.</span><span class="no">Nie → nič nerob, iba mesačný vklad.</span></li>
     </ol>
   </div>
   <div class="card">
     <h2>Pravidlá presunu</h2>
     <ul class="rules">
       <li>Presun sa robí <b>kedykoľvek počas mesiaca</b>, keď ratio dosiahne H1, H2, L1 alebo L2 (príde notifikácia).</li>
-      <li>Každá hladina platí <b>raz za cyklus</b>. H1 sa môže opakovať až po presune na L1 alebo L2, a naopak.</li>
+      <li><b>H2 a L2 vždy predajú všetko</b>, čo práve držíš, aj keď už v tomto cykle boli.</li>
+      <li><b>H1 a L1 sa môžu v cykle zopakovať.</b> Vtedy predáš len polovicu toho, čo si kúpil po predošlom H1 alebo L1. Zvyšok čaká na H2 alebo L2.</li>
+      <li>ETF a zlaté ETC sa predávajú len v kusoch držaných <b>viac ako rok</b>, najstaršie prvé. Mladšie kusy počkajú, dátum ukáže odporúčanie. Pri minciach čas držby nehrá rolu.</li>
       <li>Najprv predaj, potom za získané peniaze nakúp druhé aktívum. Mince predávaj po celých unciach.</li>
       <li>Obchod zapíš v Portfóliu s označením presunu, aby aplikácia vedela fázu cyklu.</li>
       <li>Hlavný index stratégie je ${esc(S.cfg.indices[S.idx].name)} (zmeníš v Portfóliu). Druhý index slúži na porovnanie.</li>
@@ -1056,9 +1058,9 @@ function renderStratKanal(el) {
     <h2>Rozhodovací strom (kanál + RSI)</h2>
     <ol class="tree">
       <li>Je ratio nad H1 ${f(L.H1)} a RSI 65 alebo viac?<span class="yes">Áno → hladina je aktivovaná, čakaj na pokles RSI pod 65.</span><span class="no">Nie → ak je RSI pod 65 už pri prekročení, nič sa nedeje.</span></li>
-      <li>Kleslo RSI pod 65 a ratio je stále nad H1?<span class="yes">Áno → hladina je spustená: ratio nad H2 ${f(L.H2)}: predaj všetky akcie ${et}, kúp zlato. Ratio medzi H1 a H2: predaj 50 % akcií (ak H1 v cykle ešte nebola).</span><span class="no">Ratio medzitým kleslo na H1 alebo pod → signál sa ruší, nič.</span></li>
+      <li>Kleslo RSI pod 65 a ratio je stále nad H1?<span class="yes">Áno → hladina je spustená: ratio nad H2 ${f(L.H2)}: predaj všetky akcie ${et}, kúp zlato. Ratio medzi H1 a H2: predaj 50 % akcií. Ak bol posledný presun tiež H1, len polovicu ETF kúpených po ňom.</span><span class="no">Ratio medzitým kleslo na H1 alebo pod → signál sa ruší, nič.</span></li>
       <li>Je ratio ${f(L.L1)} a menej a RSI 35 alebo menej?<span class="yes">Áno → hladina je aktivovaná, čakaj na rast RSI nad 35.</span><span class="no">Nie → nič sa nedeje.</span></li>
-      <li>Stúplo RSI nad 35 a ratio je stále na/pod L1?<span class="yes">Áno → hladina je spustená: ratio na/pod L2 ${f(L.L2)}: predaj všetko zlato, kúp ${et}. Ratio medzi L2 a L1: predaj 50 % zlata (ak L1 v cykle ešte nebola).</span><span class="no">Nie → nič, iba mesačný vklad (≤ M ${f(L.M)} do ETF, inak sporiť na 1 oz).</span></li>
+      <li>Stúplo RSI nad 35 a ratio je stále na/pod L1?<span class="yes">Áno → hladina je spustená: ratio na/pod L2 ${f(L.L2)}: predaj všetko zlato a pridaj odložené peniaze, kúp ${et}. Ratio medzi L2 a L1: predaj 50 % zlata a pridaj polovicu odložených peňazí. Ak bol posledný presun tiež L1, predaj len polovicu zlata kúpeného po ňom.</span><span class="no">Nie → nič, iba mesačný vklad (≤ M ${f(L.M)} do ETF, inak do zlata).</span></li>
     </ol>
   </div>
   <div class="card">
@@ -1066,8 +1068,8 @@ function renderStratKanal(el) {
     <ul class="rules">
       <li>Robot na GitHube sleduje obe stratégie naraz a posiela len <b>signály bez odporúčania</b>: prekročenie hladiny kanála (s hodnotou RSI) a otočenie RSI: pokles z 65+ pod 65, kým je ratio nad H1, alebo rast z 35 a menej nad 35, kým je ratio na alebo pod L1. Správa povie, ktorá hladina platí.</li>
       <li>Čo urobiť, povie aplikácia podľa tvojej skutočnej držby pod stratégiou Kanál + RSI a podľa presunov, ktoré si zapísal.</li>
-      <li>Každá hladina platí raz za cyklus, rovnako ako pri pevných hladinách.</li>
-      <li>Backtest 1975–2026 (500 €/mes.) s otočením RSI: 14,2 % ročne, 6 presunov, najhoršie 19-ročné obdobie 7,2 % ročne.</li>
+      <li>Opakovanie je rovnaké ako pri pevných hladinách: H2 a L2 predajú vždy všetko, čo držíš. Opakované H1 a L1 len polovicu toho, čo si kúpil po predošlom H1 alebo L1.</li>
+      <li>Backtest 1975–2026 (každý mesiac rovnaká suma) s otočením RSI: 14,2 % ročne, 6 presunov, najhoršie 19-ročné obdobie 7,2 % ročne.</li>
     </ul>
   </div>`;
   $('#segS').onclick = e => { const i = e.target.dataset.s; if (i) { S.sidx = i; renderStrat(); } };
